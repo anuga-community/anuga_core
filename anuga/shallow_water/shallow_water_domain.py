@@ -4710,7 +4710,7 @@ A sediment fraction is a tracer -- so it is transported by the machinery of
 
 
 
-    def set_use_active_set(self, flag: bool = True) -> None:
+    def set_use_active_set(self, flag: bool = True, every: int = 1) -> None:
         """Enable active-set stepping: skip cells that are provably
         unchangeable this step (dry, with an all-dry 2-ring neighbourhood).
 
@@ -4730,13 +4730,38 @@ A sediment fraction is a tracer -- so it is transported by the machinery of
         cells activate on the next step -- but widespread rain activates the
         whole mesh and the speedup degrades toward zero, hence the warning
         when both are in play.
+
+        ``every=K`` (K > 1) amortizes the rebuild: the wet/dry classification
+        runs over the whole mesh only every K-th step, growing the result by
+        2K+2 neighbour rings, and the other K-1 steps re-classify inside that
+        superset.  The active sets are identical to ``every=1``; only the
+        order of the compacted lists differs, which reaches the results as
+        scatter-atomic roundoff.  K around 16-32 was the optimum on a 58M
+        triangle delta (rebuild 8x cheaper, steps ~2.6x faster than full).
+        It is refused, with a warning (``every`` falls back to 1), when any
+        fractional-step operator is attached -- rain, inlets, culverts can
+        add water outside the superset, where it would go unnoticed for up
+        to K steps.
         """
+        every = int(every)
+        if every < 1:
+            raise ValueError('every must be >= 1, got %d' % every)
+        # boundary_flux_integral_operator is a built-in diagnostic: it measures
+        # boundary flux and never adds water, so it does not count.
+        water_ops = [op for op in getattr(self, 'fractional_step_operators', [])
+                     if type(op).__name__ != 'boundary_flux_integral_operator']
+        if flag and every > 1 and water_ops:
+            log.warning('set_use_active_set(every=%d): fractional-step '
+                        'operators are attached and may wet cells outside '
+                        'the candidate superset; using every=1.' % every)
+            every = 1
+        self.active_set_every = every
         self.use_active_set = bool(flag)
         gi = getattr(self, 'gpu_interface', None)
         if gi is not None and getattr(gi, 'gpu_dom', None) is not None:
             try:
                 from anuga.shallow_water.sw_domain_gpu_ext import set_use_active_set_gpu
-                set_use_active_set_gpu(gi.gpu_dom, 1 if flag else 0)
+                set_use_active_set_gpu(gi.gpu_dom, 1 if flag else 0, every)
             except ImportError:
                 pass
         if flag:
@@ -4757,6 +4782,18 @@ A sediment fraction is a tracer -- so it is transported by the machinery of
     def get_use_active_set(self) -> bool:
         """Whether active-set stepping is requested (see set_use_active_set)."""
         return bool(getattr(self, 'use_active_set', False))
+
+    def get_active_set_rebuilds(self):
+        """Number of whole-mesh rebuilds done so far by the amortized path
+        (``set_use_active_set(True, every=K)`` with K > 1); 0 otherwise."""
+        gi = getattr(self, 'gpu_interface', None)
+        if gi is not None and getattr(gi, 'gpu_dom', None) is not None:
+            try:
+                from anuga.shallow_water.sw_domain_gpu_ext import active_set_rebuilds_gpu
+                return active_set_rebuilds_gpu(gi.gpu_dom)
+            except (ImportError, AttributeError):
+                pass
+        return 0
 
     def get_active_set_stats(self):
         """Return (mean_active_fraction, n_rebuilds) once evolution has run.
