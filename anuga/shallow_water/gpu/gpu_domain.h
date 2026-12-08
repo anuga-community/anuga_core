@@ -515,6 +515,21 @@ struct gpu_domain {
     double as_cellfrac_sum;      // stats: sum of active fractions
     long   as_samples;           // stats: number of rebuilds
 
+    // Amortized rebuild (domain.set_use_active_set(True, every=K)).  With K > 1
+    // a full rebuild runs every K-th step and grows its cell list by 2K+2
+    // neighbour rings into a candidate superset; the other K-1 steps only
+    // re-classify inside that superset (O(candidate), not O(mesh)).  Same
+    // sets as a full scan -- see core_build_active_sets_on().  K == 1 is the
+    // original rebuild-every-step behaviour.
+    int as_every;                // K; 1 = rebuild every step
+    int as_phase;                // steps since the last full rebuild
+    anuga_int *cand;             // candidate cell list (ascending)   [n]
+    anuga_int *cand_flag;        // 1 on exactly the cells in cand    [n]
+    anuga_int *cand_edges;       // owned edge slots of the candidate [num_owned_edges]
+    anuga_int cand_n, cand_ne;   // lengths of cand / cand_edges
+    long   cand_rebuilds;        // stats: full rebuilds
+    double cand_frac_sum;        // stats: sum of candidate fractions
+
     // Halo exchange info
     struct halo_exchange halo;
 

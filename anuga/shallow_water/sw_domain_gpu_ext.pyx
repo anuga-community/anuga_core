@@ -261,7 +261,10 @@ cdef extern from "gpu_domain.h" nogil:
         double recorded_flux_timestep
         int use_sloped_mannings
         int use_active_set
+        int as_every
+        int as_phase
         long as_samples
+        long cand_rebuilds
 
     # Function declarations - initialization and cleanup
     int gpu_domain_init(gpu_domain *GD, MPI_Comm comm, int rank, int nprocs)
@@ -771,6 +774,8 @@ cdef void get_domain_pointers(gpu_domain *GD, object domain_object):
     GD.fixed_flux_timestep = fft if fft is not None else -1.0
     GD.use_sloped_mannings = 1 if getattr(domain_object, 'use_sloped_mannings', False) else 0
     GD.use_active_set = 1 if getattr(domain_object, 'use_active_set', False) else 0
+    GD.as_every = max(1, int(getattr(domain_object, 'active_set_every', 1)))
+    GD.as_phase = 0
     D.low_froude = domain_object.low_froude
     # Explicit even though GPUDomain's memory is zero-initialized: bed-edge
     # reconstruction in compute_fluxes is opt-in and stays off for ANUGA.
@@ -2651,9 +2656,11 @@ def compute_water_volume_gpu(GPUDomain gpu_dom):
     return gpu_compute_water_volume(&gpu_dom.GD)
 
 
-def set_use_active_set_gpu(GPUDomain gpu_dom, int flag):
-    """Push the active-set flag into an already-initialized GPU domain."""
+def set_use_active_set_gpu(GPUDomain gpu_dom, int flag, int every=1):
+    """Push the active-set flag (and rebuild period K) into an already-initialized GPU domain."""
     gpu_dom.GD.use_active_set = flag
+    gpu_dom.GD.as_every = every if every > 1 else 1
+    gpu_dom.GD.as_phase = 0      # next step runs a full rebuild
 
 
 def active_set_stats_gpu(GPUDomain gpu_dom):
@@ -2664,6 +2671,11 @@ def active_set_stats_gpu(GPUDomain gpu_dom):
     """
     return (gpu_active_set_mean_fraction(&gpu_dom.GD),
             int(gpu_dom.GD.as_samples))
+
+
+def active_set_rebuilds_gpu(GPUDomain gpu_dom):
+    """Number of full (whole-mesh) rebuilds done by the amortized path (K > 1)."""
+    return int(gpu_dom.GD.cand_rebuilds)
 
 
 def manning_friction_gpu(GPUDomain gpu_dom):

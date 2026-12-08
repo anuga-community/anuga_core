@@ -497,6 +497,89 @@ void gpu_active_set_prepare(struct gpu_domain *GD) {
     }
 }
 
+// Full rebuild, then grow the candidate superset the next K-1 steps iterate
+// (K = GD->as_every).  The caller must guarantee that nothing outside the
+// candidate can become wet within K steps: dilating by 2K+2 rings covers the
+// front's advance, and anything that adds water by other means (rate
+// operators, inlets) is refused at the Python layer when K > 1.
+static void gpu_rebuild_candidate(struct gpu_domain *GD) {
+    struct domain *D = &GD->D;
+    const anuga_int n = D->number_of_elements;
+
+    // Lazy allocation: K may be set after the first step.
+    if (GD->cand == NULL) {
+        GD->cand       = (anuga_int *)calloc((size_t)n, sizeof(anuga_int));
+        GD->cand_flag  = (anuga_int *)calloc((size_t)n, sizeof(anuga_int));
+        GD->cand_edges = (anuga_int *)calloc((size_t)D->num_owned_edges,
+                                             sizeof(anuga_int));
+        anuga_int *cd = GD->cand, *cf = GD->cand_flag, *ce = GD->cand_edges;
+        const anuga_int noe = D->num_owned_edges;
+        #pragma omp target enter data map(alloc: cd[0:n], cf[0:n], ce[0:noe])
+        #pragma omp target update to(cf[0:n])
+        GD->cand_n = 0;
+    }
+
+    // Clear only what the previous candidate marked -- O(candidate), not O(n).
+    if (GD->cand_n > 0) {
+        anuga_int * restrict fl = GD->cand_flag;
+        const anuga_int * restrict cd = GD->cand;
+        const anuga_int nc = GD->cand_n;
+        OMP_PARALLEL_LOOP
+        for (anuga_int q = 0; q < nc; q++) fl[cd[q]] = 0;
+    }
+
+    core_build_active_sets(D, GD->as_wet, GD->as_ring1, GD->as_cells,
+                           GD->as_edges, D->owned_edges, D->num_owned_edges,
+                           GD->as_counts);
+
+    // Seed: this step's cell list, plus every ghost (a ghost's stage is
+    // rewritten by the halo exchange, so its wetness is not predictable from
+    // this rank's own cells).
+    anuga_int m = GD->as_counts[0];
+    {
+        anuga_int * restrict cd = GD->cand;
+        anuga_int * restrict fl = GD->cand_flag;
+        const anuga_int * restrict ac = GD->as_cells;
+        OMP_PARALLEL_LOOP
+        for (anuga_int q = 0; q < m; q++) { cd[q] = ac[q]; fl[ac[q]] = 1; }
+    }
+    if (D->tri_full_flag != NULL) {
+        anuga_int * restrict cd = GD->cand;
+        anuga_int * restrict fl = GD->cand_flag;
+        const anuga_int * restrict full = D->tri_full_flag;
+        anuga_int cur = m;
+        #ifdef CPU_ONLY_MODE
+        #pragma omp parallel for
+        #else
+        #pragma omp target teams distribute parallel for map(tofrom: cur)
+        #endif
+        for (anuga_int k = 0; k < n; k++) {
+            if (full[k] == 1) continue;
+            anuga_int was;
+            #pragma omp atomic capture
+            { was = fl[k]; fl[k] = 1; }
+            if (!was) {
+                anuga_int idx;
+                #pragma omp atomic capture
+                idx = cur++;
+                cd[idx] = k;
+            }
+        }
+        m = cur;
+    }
+
+    core_active_dilate_rings(D, GD->cand_flag, GD->cand, m, 2 * GD->as_every + 2);
+    // Ascending order, so the lists the restricted rebuild emits keep the
+    // locality the step kernels get from the ordered full scan.
+    GD->cand_n = core_active_compact_flag(D, GD->cand_flag, GD->cand);
+    // The candidate's own owned-edge slots, still in slot order: what the
+    // per-step pass 4 filters in place of the whole mesh's.
+    GD->cand_ne = core_active_edges_of(D, GD->cand_flag, D->owned_edges,
+                                       D->num_owned_edges, GD->cand_edges);
+    GD->cand_rebuilds++;
+    GD->cand_frac_sum += (double)GD->cand_n / (double)n;
+}
+
 // Per-step (re)build.  Returns full-set iteration (NULL lists) until the
 // first full step has run -- classification reads centroid stage, which is
 // only well-defined device-side after a complete step in every compute path.
@@ -509,10 +592,23 @@ static void gpu_active_lists(struct gpu_domain *GD,
         *edges = GD->D.owned_edges; *nedges = GD->D.num_owned_edges;
         return;
     }
-    core_build_active_sets(&GD->D, GD->as_wet, GD->as_ring1,
-                           GD->as_cells, GD->as_edges,
-                           GD->D.owned_edges, GD->D.num_owned_edges,
-                           GD->as_counts);
+    if (GD->as_every <= 1) {
+        core_build_active_sets(&GD->D, GD->as_wet, GD->as_ring1,
+                               GD->as_cells, GD->as_edges,
+                               GD->D.owned_edges, GD->D.num_owned_edges,
+                               GD->as_counts);
+    } else {
+        if (GD->as_phase == 0 || GD->cand == NULL) {
+            gpu_rebuild_candidate(GD);
+            GD->as_phase = 0;
+        } else {
+            core_build_active_sets_on(&GD->D, GD->as_wet, GD->as_ring1,
+                                      GD->as_cells, GD->as_edges,
+                                      GD->cand_edges, GD->cand_ne,
+                                      GD->as_counts, GD->cand, GD->cand_n);
+        }
+        if (++GD->as_phase >= GD->as_every) GD->as_phase = 0;
+    }
     *cells = GD->as_cells; *ncells = GD->as_counts[0];
     *edges = GD->as_edges; *nedges = GD->as_counts[1];
     GD->as_cellfrac_sum +=
