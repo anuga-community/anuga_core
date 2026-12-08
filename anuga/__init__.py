@@ -314,6 +314,7 @@ from anuga.pmesh.breaklines import clean_breaklines
 from anuga.abstract_2d_finite_volumes.neighbour_mesh import MeshQualityError
 from anuga.pmesh.dem_mesh import create_pmesh_from_dem, size_field_from_dem
 from anuga.pmesh.dem_mesh import drainage_area_from_dem, remove_mesh_pits
+from anuga.pmesh.dem_mesh import suggest_dem_refinement
 
 # -----------------------------
 # SWW file access
@@ -621,6 +622,7 @@ __all__ = [
     'Size_field',
     'size_field_from_dem',
     'size_field_from_regions',
+    'suggest_dem_refinement',
     # System / utility
     'acos',
     'cache',

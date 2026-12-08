@@ -229,6 +229,125 @@ def test_create_pmesh_from_dem_with_holes_and_polygon():
 
 
 # ---------------------------------------------------------------------------
+# Suggested classes
+# ---------------------------------------------------------------------------
+
+def test_suggest_dem_refinement_ladder():
+    dem = valley(n=121, cell=2.0)
+    s = anuga.suggest_dem_refinement(dem, 200.0)
+    rep = s['report']
+    assert s['maximum_triangle_area'] == pytest.approx(200.0)
+    # classes ten times apart, from a tenth of the outlet's drainage down to
+    # the channel start (here 1000 DEM cells)
+    outlet = rep['largest_drainage_area']
+    assert rep['channel_drainage_area'] == pytest.approx(4000.0)
+    # the smallest class starts at, or within a factor of two above, it
+    smallest = min(d for d, _ in s['streams'])
+    assert 4000.0 <= smallest <= 8000.0
+    s = anuga.suggest_dem_refinement(dem, 200.0,
+                                     channel_drainage_area=outlet / 30)
+    assert [d for d, _ in s['streams']] == pytest.approx([outlet / 10,
+                                                          outlet / 30])
+    s = anuga.suggest_dem_refinement(dem, 200.0, channel_drainage_area=40.0)
+    rep = s['report']
+    drainage = [d for d, _ in s['streams']]
+    assert drainage == pytest.approx([outlet / 10, outlet / 100,
+                                      outlet / 1000])
+    # the largest streams are finest, at an edge of two DEM cells
+    areas = [a for _, a in s['streams']]
+    assert areas[0] < areas[1] < areas[2] < 200.0
+    assert area_to_edge(areas[0]) == pytest.approx(4.0)
+    assert rep['minimum_edge'] == pytest.approx(4.0)
+    # each smaller class an edge stream_ratio (1.5) times longer
+    edges = [area_to_edge(a) for a in areas]
+    assert edges == pytest.approx([4.0, 6.0, 9.0])
+    # floodplain: 1 m above the largest streams, at the next class's size
+    assert s['floodplain'] == [(1.0, pytest.approx(outlet / 10),
+                                pytest.approx(areas[1]))]
+    assert all(length > 0.0 for _, _, length in rep['streams'])
+    # the classes are accepted as they are
+    field = size_field_from_dem(dem, s['maximum_triangle_area'],
+                                streams=s['streams'],
+                                floodplain=s['floodplain'])
+    assert field.area.min() == pytest.approx(areas[0])
+
+
+def test_suggest_dem_refinement_options():
+    dem = valley(n=121, cell=2.0)
+    s = anuga.suggest_dem_refinement(dem, 200.0, flood_depth=None,
+                                     minimum_triangle_area=20.0,
+                                     channel_drainage_area=10000.0)
+    assert s['floodplain'] == []
+    assert [d for d, _ in s['streams']] == pytest.approx([10000.0])
+    assert s['streams'][0][1] == pytest.approx(20.0)
+    # nothing drains enough, or nothing is finer than the background
+    assert anuga.suggest_dem_refinement(
+        dem, 200.0, channel_drainage_area=1e9)['streams'] == []
+    assert anuga.suggest_dem_refinement(
+        dem, 200.0, minimum_triangle_area=500.0)['streams'] == []
+    with pytest.raises(ValueError):
+        anuga.suggest_dem_refinement(dem, 0.0)
+    with pytest.raises(ValueError):
+        anuga.suggest_dem_refinement(dem, 200.0, target_triangles=0)
+
+
+@pytest.mark.parametrize('target', [None, 1500, 6000])
+def test_suggest_dem_refinement_estimate_and_budget(target):
+    dem = valley(n=121, cell=2.0)
+    s = anuga.suggest_dem_refinement(dem, 200.0, target_triangles=target)
+    estimate = s['report']['estimated_triangles']
+    if target is not None:
+        assert estimate == pytest.approx(target, rel=0.02)
+    pmesh = anuga.create_pmesh_from_dem(dem, s['maximum_triangle_area'],
+                                        streams=s['streams'],
+                                        floodplain=s['floodplain'])
+    n = len(anuga.Domain(anuga.pmesh_to_mesh(pmesh)))
+    assert n == pytest.approx(estimate, rel=0.25)
+    if target is not None:
+        assert s['report']['target_reached']
+
+
+def test_suggest_dem_refinement_budget_out_of_reach():
+    dem = valley(n=121, cell=2.0)
+    with pytest.warns(UserWarning, match='not the'):
+        s = anuga.suggest_dem_refinement(dem, 200.0, target_triangles=10**7)
+    assert s['report']['target_reached'] is False
+    assert s['report']['estimated_triangles'] < 10**7
+
+
+def test_gaps_between_holes():
+    # a gentle slope with two buildings 3 m apart
+    x = num.arange(0.25, 60.0, 0.5)
+    y = num.arange(0.25, 50.0, 0.5)
+    Z = 0.01 * x[:, None] + 0.0 * y[None, :]
+    holes = [[[10.0, 20.0], [20.0, 20.0], [20.0, 30.0], [10.0, 30.0]],
+             [[23.0, 20.0], [33.0, 20.0], [33.0, 30.0], [23.0, 30.0]]]
+
+    def in_gap(gaps):
+        pmesh = anuga.create_pmesh_from_dem((x, y, Z), 200.0,
+                                            interior_holes=holes, gaps=gaps)
+        d = anuga.Domain(anuga.pmesh_to_mesh(pmesh))
+        c = d.centroid_coordinates + [d.geo_reference.xllcorner,
+                                      d.geo_reference.yllcorner]
+        return int(((c[:, 0] > 20.0) & (c[:, 0] < 23.0) &
+                    (c[:, 1] > 20.0) & (c[:, 1] < 30.0)).sum())
+
+    # three edges across the 3 m gap: about 1 m triangles over 30 m2
+    assert in_gap(3) > 5 * in_gap(None)
+    assert in_gap(3) > 40
+    field = size_field_from_dem((x, y, Z), 200.0, interior_holes=holes,
+                                gaps=3)
+    assert area_to_edge(field((21.5,), (25.0,))[0]) == pytest.approx(
+        1.0, rel=0.25)
+    # the suggestion refines gaps by default and returns the setting
+    s = anuga.suggest_dem_refinement((x, y, Z), 200.0, interior_holes=holes)
+    assert s['gaps'] == 3
+    assert s['report']['minimum_edge'] <= 1.25
+    with pytest.raises(ValueError):
+        size_field_from_dem((x, y, Z), 200.0, gaps=0)
+
+
+# ---------------------------------------------------------------------------
 # Pit removal
 # ---------------------------------------------------------------------------
 
