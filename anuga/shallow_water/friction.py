@@ -37,6 +37,9 @@ def manning_friction_semi_implicit(domain):
         if getattr(domain, 'vegetation_mode', 0):
             from .sw_domain_openmp_ext import vegetation_friction_semi_implicit
             vegetation_friction_semi_implicit(domain)
+        if getattr(domain, 'voellmy_mode', 0):
+            from .sw_domain_openmp_ext import voellmy_friction_semi_implicit
+            voellmy_friction_semi_implicit(domain)
 
 
     elif domain.multiprocessor_mode == MULTIPROCESSOR_GPU:
@@ -52,6 +55,9 @@ def manning_friction_semi_implicit(domain):
         if getattr(domain, 'vegetation_mode', 0):
             from .sw_domain_openmp_ext import vegetation_friction_semi_implicit
             vegetation_friction_semi_implicit(domain)
+        if getattr(domain, 'voellmy_mode', 0):
+            from .sw_domain_openmp_ext import voellmy_friction_semi_implicit
+            voellmy_friction_semi_implicit(domain)
     else:
         raise ValueError(f"""
 manning_friction_semi_implicit:

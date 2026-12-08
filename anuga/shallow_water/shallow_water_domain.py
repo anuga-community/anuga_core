@@ -896,6 +896,9 @@ class Domain(Generic_Domain):
         self.vegetation_bed_chezy = 65.0
         self.sediment_vegetation_shear = 1       # bed share; see set_vegetation_drag
 
+        # Voellmy friction (debris flows), off until set_voellmy_friction()
+        self.voellmy_mode = 0
+
 
         #-------------------------------
         # Stored output
@@ -4695,6 +4698,83 @@ A sediment fraction is a tracer -- so it is transported by the machinery of
         self.gpu_interface = None
         if hasattr(self, '_gpu_boundary_info_initialized'):
             del self._gpu_boundary_info_initialized
+
+    VOELLMY_FORMULATIONS = {'off': 0, 'voellmy': 1}
+
+    def set_voellmy_friction(self, mu=None, xi=None, formulation='voellmy'):
+        """Add Voellmy friction, for debris flows and avalanches.
+
+        The friction slope is
+
+            S_f = mu cos(theta) + |u|^2 / (xi h)
+
+        a Coulomb term with coefficient `mu` and a turbulent drag with
+        coefficient `xi` (m/s^2), giving the momentum source
+        -g h S_f u/|u|. It is applied semi-implicitly, like Manning
+        friction: it slows the flow, and can stop it, but never reverses it.
+        theta is the bed inclination, from the elevation plane through each
+        triangle's vertices when this is called.
+
+        Manning friction still applies on top, so set the `friction`
+        quantity to 0 where the flow is Voellmy only.
+
+        Parameters
+        ----------
+        mu, xi : float, array or callable
+            Coulomb coefficient (dimensionless, typically 0.05-0.4) and
+            turbulence coefficient (m/s^2, typically 100-2000), given as
+            `set_quantity` accepts them: a constant, one value per cell
+            centroid, or a function of x and y. They become the quantities
+            `voellmy_mu` and `voellmy_xi`; 0 switches a term off in a cell.
+        formulation : str
+            `'voellmy'` or `'off'`.
+
+        Notes
+        -----
+        Call after the elevation is set: cos(theta) is computed here and
+        stored as the quantity `voellmy_cos`. Depths are vertical, as
+        everywhere in ANUGA; there is no slope correction of gravity.
+        Runs in the friction terms of both compute modes, and in the ADER-2
+        predictor. On a GPU build the fields are mapped once, so call this
+        before the first evolve. On a distributed run call it after
+        `distribute()`, on every rank.
+        """
+        if formulation not in self.VOELLMY_FORMULATIONS:
+            raise ValueError('unknown Voellmy formulation %r; expected one of %r'
+                             % (formulation, sorted(self.VOELLMY_FORMULATIONS)))
+        mode = self.VOELLMY_FORMULATIONS[formulation]
+        if mode:
+            if mu is None or xi is None:
+                raise ValueError('set_voellmy_friction needs mu and xi')
+            from anuga.abstract_2d_finite_volumes.quantity import Quantity
+            for name in ('voellmy_mu', 'voellmy_xi', 'voellmy_cos'):
+                if name not in self.quantities:
+                    Quantity(self, name=name, register=True)
+            self.quantities['voellmy_mu'].set_values(mu, location='centroids')
+            self.quantities['voellmy_xi'].set_values(xi, location='centroids')
+            for name in ('voellmy_mu', 'voellmy_xi'):
+                if num.any(self.quantities[name].centroid_values < 0.0):
+                    raise ValueError('%s must be >= 0' % name)
+            self.quantities['voellmy_cos'].set_values(
+                self._bed_inclination_cos(), location='centroids')
+        self.voellmy_mode = mode
+
+        self._Domain_C_struct = None
+        self.gpu_interface = None
+        if hasattr(self, '_gpu_boundary_info_initialized'):
+            del self._gpu_boundary_info_initialized
+
+    def _bed_inclination_cos(self):
+        """cos(theta) of each triangle's bed plane, 1/sqrt(1 + zx^2 + zy^2)."""
+        xy = self.get_vertex_coordinates().reshape(-1, 3, 2)
+        z = self.quantities['elevation'].vertex_values
+        x0, y0 = xy[:, 0, 0], xy[:, 0, 1]
+        x1, y1 = xy[:, 1, 0], xy[:, 1, 1]
+        x2, y2 = xy[:, 2, 0], xy[:, 2, 1]
+        det = (y2 - y0) * (x1 - x0) - (y1 - y0) * (x2 - x0)
+        zx = ((y2 - y0) * (z[:, 1] - z[:, 0]) - (y1 - y0) * (z[:, 2] - z[:, 0])) / det
+        zy = ((x1 - x0) * (z[:, 2] - z[:, 0]) - (x2 - x0) * (z[:, 1] - z[:, 0])) / det
+        return 1.0 / num.sqrt(1.0 + zx * zx + zy * zy)
 
     def set_sloped_mannings_function(self, flag: bool = True) -> None:
         """Set mannings friction function to use the sloped

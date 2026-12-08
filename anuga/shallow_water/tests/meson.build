@@ -57,6 +57,7 @@ python_sources = [
 'test_sediment_de_leeuw.py',
 'test_sediment_vegetation_shear.py',
 'test_vegetation_drag.py',
+'test_voellmy_friction.py',
 'test_sediment_sww_storage.py',
 'test_sediment_sww_output.py',
 'test_sediment_cohesive.py',
