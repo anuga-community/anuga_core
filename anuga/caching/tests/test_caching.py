@@ -830,13 +830,45 @@ class Test_Caching(unittest.TestCase):
         Depfile.close()
 
         T3 = cache(f, (a, b, c, N), {'x':x, 'y':y}, dependencies=DepFN, test=1)
-        # FIXME (Ole): Not really necessary in ANUGA - look at it later
-        #assert T3 is None, 'Changed dependencies not recognised'
+        assert T3 is None, 'Changed dependencies not recognised'
 
         # Test recomputation when dependencies have changed
         #
         T3 = cache(f, (a, b, c, N), {'x':x, 'y':y}, dependencies=DepFN)
         assert T1 == T3, 'Recomputed value with changed dependencies failed'
+
+    def test_compare_dictionaries(self):
+        """Dictionaries of the same length but different contents differ
+        (issue #555)."""
+        from anuga.caching.caching import compare
+
+        assert not compare({'f': (100, 1.0)}, {'f': (100, 2.0)})
+        assert not compare({'alpha': 0.99}, {'alpha': 0.5})
+        assert not compare({'a': 1}, {'b': 2})
+        assert not compare({'a': 1}, {'a': 1, 'b': 2})
+        assert compare({'a': 1, (7, 8): [9]}, {(7, 8): [9], 'a': 1})
+        assert compare({}, {})
+
+    def test_dependency_rewritten_at_same_size(self):
+        """A dependency rewritten in place, same size, newer time, is
+        recognised as changed (issue #555)."""
+        CD = checkdir(cachedir)
+        DepFN = CD + 'testfile_same_size.tmp'
+        with open(DepFN, 'w') as fid:
+            fid.write('elevation 1.0')
+        t = os.path.getmtime(DepFN)
+
+        T1 = cache(f, ([1, 2], 3, 4, 100), {'x': 3}, dependencies=DepFN)
+        assert T1 == cache(f, ([1, 2], 3, 4, 100), {'x': 3},
+                           dependencies=DepFN, test=1)
+
+        with open(DepFN, 'w') as fid:
+            fid.write('elevation 3.0')
+        os.utime(DepFN, (t + 10, t + 10))
+        T2 = cache(f, ([1, 2], 3, 4, 100), {'x': 3}, dependencies=DepFN,
+                   test=1)
+        assert T2 is None, 'Rewritten dependency not recognised'
+        os.remove(DepFN)
 
     # def test_performance(self):
     #    """Performance test (with statistics)
