@@ -6,13 +6,17 @@
 name: Build and Publish to PyPI
 
 on:
-  # develop omitted: the pull_request trigger below already builds every wheel
-  # against the merge result, so building them again on merge is 21 jobs for
-  # an answer we have. Publishing is gated on the release event regardless.
+  # develop omitted: building every wheel again on merge is 21 jobs for an
+  # answer we have. Publishing is gated on the release event regardless.
   push:
     branches: [main]
+  # PRs into main only. A PR into develop is already built and tested on all
+  # three OSes by conda-setup.yml; the wheels add 12 macOS jobs on scarce
+  # runners (GitHub often cancels them unplaced) for little more coverage.
+  # Every wheel is still built before anything reaches main, and a manual
+  # dispatch (publish_to=none) builds them on any branch.
   pull_request:
-    branches: [main, develop]
+    branches: [main]
   release:
     types: [published]
   workflow_dispatch:
