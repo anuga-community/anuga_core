@@ -118,3 +118,20 @@ def test_the_two_compute_modes_agree():
         d.evolve_to_end(finaltime=120.0)
         results.append(d.quantities['xmomentum'].centroid_values.copy())
     assert np.abs(results[0] - results[1]).max() < 1e-10
+
+
+@pytest.mark.parametrize('alg', ['DE1', 'DE_ader2'])
+def test_the_drag_survives_the_active_set(alg):
+    """Mode 2 with the active set requested: the fused active-set update
+    applies flat Manning only, so with vegetation the active set must stand
+    down and the drag still apply. Before the fix the channel accelerated as
+    if bare (mean uh 0.81 against 0.10)."""
+    results = []
+    for mode, aset in (('legacy', False), ('unified', True)):
+        d, _ = vegetated_channel(200.0, 0.01, 10.0, mode=mode)
+        d.set_flow_algorithm(alg)
+        if aset:
+            d.set_use_active_set(True)
+        d.evolve_to_end(finaltime=60.0)
+        results.append(d.quantities['xmomentum'].centroid_values.copy())
+    assert np.abs(results[0] - results[1]).max() < 1e-10

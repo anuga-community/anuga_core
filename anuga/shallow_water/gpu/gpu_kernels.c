@@ -298,8 +298,10 @@ void gpu_forcing_and_update(struct gpu_domain *GD, double timestep,
 enum { FLUX_CELL = 0, FLUX_SLOT, FLUX_SCATTER };
 
 static int gpu_flux_mode(struct gpu_domain *GD) {
+    // Vegetation drag, like sloped Manning, is a separate kernel that only
+    // gpu_forcing_and_update applies; the fused edge-based update would skip it.
     if (GD->D.number_of_riverwall_edges != 0 || GD->use_sloped_mannings
-            || GD->D.number_of_tracers > 0)
+            || GD->D.vegetation_mode > 0 || GD->D.number_of_tracers > 0)
         return FLUX_CELL;
     if (GD->D.edge_flux_work != NULL) return FLUX_SLOT;
     if (GD->D.reconstruct_edge_bed == 2 && GD->D.owned_edges != NULL)
@@ -426,7 +428,8 @@ void gpu_active_set_prepare(struct gpu_domain *GD) {
     // everything gpu_flux_mode would route to the cell-based kernel has to
     // disable the mode here instead, or the active steps would silently use a
     // kernel that cannot represent the physics: riverwalls (one-sided weir
-    // corrections), sloped Manning (separate kernels), and passive tracers --
+    // corrections), sloped Manning and vegetation drag (separate kernels that
+    // the fused active-set update does not apply), and passive tracers --
     // sediment classes are tracers -- which only the cell-based kernel
     // advects.  Full stepping stays correct; only the speedup is lost.
     // number_of_tracers cannot change while the interface is mapped
@@ -439,6 +442,8 @@ void gpu_active_set_prepare(struct gpu_domain *GD) {
         why = "riverwalls are present (their weir corrections are one-sided)";
     else if (GD->use_sloped_mannings)
         why = "sloped Manning friction is selected";
+    else if (D->vegetation_mode > 0)
+        why = "vegetation drag is on (applied by a separate kernel)";
     if (why != NULL) {
         if (GD->rank == 0) {
             fprintf(stderr, "gpu: active-set stepping disabled: %s; "
