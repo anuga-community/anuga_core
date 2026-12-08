@@ -147,6 +147,21 @@ int gpu_halo_init(struct gpu_domain *GD,
     }
 #endif
 
+#ifdef GPU_AWARE_MPI
+    // The pack/unpack kernels dereference the flat index arrays on the
+    // device, so map them here.  gpu_domain_map_arrays also maps them, but
+    // only if the halo was built first; a caller that builds the halo after
+    // mapping (the C miniapp does) otherwise faults in the first pack kernel.
+    // Mapping twice only raises the reference count, and the map(delete)
+    // in either teardown releases it.
+    {
+        int *fsi = H->flat_send_indices;
+        int *fri = H->flat_recv_indices;
+        int ts = H->total_send_size, tr = H->total_recv_size;
+        #pragma omp target enter data map(to: fsi[0:ts], fri[0:tr])
+    }
+#endif
+
     // Allocate MPI request array
     H->requests = (MPI_Request *)malloc(2 * num_neighbors * sizeof(MPI_Request));
     if (!H->requests) {
@@ -173,6 +188,15 @@ fail:
 
 void gpu_halo_finalize(struct gpu_domain *GD) {
     struct halo_exchange *H = &GD->halo;
+
+#ifdef GPU_AWARE_MPI
+    if (H->flat_send_indices && H->total_send_size > 0) {
+        int *fsi = H->flat_send_indices;
+        int *fri = H->flat_recv_indices;
+        int ts = H->total_send_size, tr = H->total_recv_size;
+        #pragma omp target exit data map(delete: fsi[0:ts], fri[0:tr])
+    }
+#endif
 
     if (H->neighbor_ranks) free(H->neighbor_ranks);
     if (H->send_counts) free(H->send_counts);
