@@ -172,6 +172,7 @@ def size_field_from_dem(dem,
                         interior_holes=None,
                         grade=0.5,
                         band=1.5,
+                        gaps=None,
                         poly_geo_reference=None,
                         verbose=False):
     """Build a graded :class:`Size_field` from the flow paths of a DEM.
@@ -219,6 +220,11 @@ def size_field_from_dem(dem,
     band : float, optional
         A stream's target holds for this many of its target edge lengths
         either side of the flow path. Default 1.5.
+    gaps : float, optional
+        Make each gap between ``interior_holes``, or between a hole and the
+        edge of the domain, about this many target edges across, no finer
+        than a DEM cell, so that water can pass between closely spaced
+        holes. Default None: gaps are not refined.
     poly_geo_reference : Geo_reference, optional
         Geo reference of the polygons. If None they are absolute, like the
         DEM.
@@ -236,6 +242,8 @@ def size_field_from_dem(dem,
         raise ValueError('maximum_triangle_area must be positive')
     if grade < 0.0:
         raise ValueError('grade must not be negative')
+    if gaps is not None and not gaps > 0.0:
+        raise ValueError('gaps must be positive')
     streams = sorted(streams or [], reverse=True)
     floodplain = list(floodplain or [])
     for _, area in streams:
@@ -254,22 +262,11 @@ def size_field_from_dem(dem,
     drained = flow.drainage_area
 
     h_max = float(area_to_edge(maximum_triangle_area))
-    h = num.full(grid.z.shape, h_max)
-    for drainage, area in streams:
-        edge = min(float(area_to_edge(area)), h_max)
-        mask = drained >= drainage
-        _refine_mask(h, mask, edge, grade, cs, band=band * edge)
-        if verbose:
-            print('    streams draining >= %g -> area %g: %.0f long'
-                  % (drainage, area, mask.sum() * cs))
-    for height, drainage, area in floodplain:
-        edge = min(float(area_to_edge(area)), h_max)
-        mask = flow.height_above_drainage(drainage) <= height
-        _refine_mask(h, mask, edge, grade, cs)
-        if verbose:
-            print('    within %g above a stream draining >= %g -> area %g: '
-                  '%.0f in area' % (height, drainage, area,
-                                    mask.sum() * cs * cs))
+    h = _class_edges(flow, h_max, streams, floodplain, grade, band, verbose)
+    if gaps is not None:
+        target = _gap_edges(flow, gaps, grade, h_max)
+        if target is not None:
+            num.minimum(h, target, out=h)
     if regions:
         _refine_edges(h, grid.xll, grid.yll, cs,
                       [(_absolute(p, poly_geo_reference),
@@ -279,6 +276,318 @@ def size_field_from_dem(dem,
     field = Size_field(edge_to_area(h), grid.xll, grid.yll, cs)
     field.drainage_area = (grid.x, grid.y, drained.T.copy())
     return field
+
+
+def _class_edges(flow, h_max, streams, floodplain, grade, band,
+                 verbose=False, hand=None):
+    """Raster of target edge lengths for stream and floodplain classes.
+
+    ``hand``, if given, is a dict caching HAND by drainage threshold.
+    """
+    cs = flow.grid.cellsize
+    drained = flow.drainage_area
+    h = num.full(flow.grid.z.shape, h_max)
+    for drainage, area in streams:
+        edge = min(float(area_to_edge(area)), h_max)
+        mask = drained >= drainage
+        _refine_mask(h, mask, edge, grade, cs, band=band * edge)
+        if verbose:
+            print('    streams draining >= %g -> area %g: %.0f long'
+                  % (drainage, area, mask.sum() * cs))
+    for height, drainage, area in floodplain:
+        edge = min(float(area_to_edge(area)), h_max)
+        if hand is None:
+            above = flow.height_above_drainage(drainage)
+        else:
+            if drainage not in hand:
+                hand[drainage] = flow.height_above_drainage(drainage)
+            above = hand[drainage]
+        mask = above <= height
+        _refine_mask(h, mask, edge, grade, cs)
+        if verbose:
+            print('    within %g above a stream draining >= %g -> area %g: '
+                  '%.0f in area' % (height, drainage, area,
+                                    mask.sum() * cs * cs))
+    return h
+
+
+def _gap_edges(flow, across, grade, h_max):
+    """Target edges that make each gap between holes, or between a hole and
+    the domain's edge, about ``across`` edges wide; ``None`` if no gap is
+    narrower than ``across`` times ``h_max``.
+
+    The gap is measured across the line midway between the two nearest
+    obstacles: a cell there whose neighbour is nearer a different one sees
+    a gap of the two cells' distances summed. Edges are no finer than a
+    DEM cell. Combine with ``numpy.minimum``.
+    """
+    from scipy import ndimage
+
+    cs = flow.grid.cellsize
+    holes = num.isposinf(flow.z)
+    if not holes.any():
+        return None
+    labels, count = ndimage.label(holes)
+    outside = num.isnan(flow.z)
+    labels[outside] = count + 1
+    free = ~(holes | outside)
+    dist, (ri, ci) = ndimage.distance_transform_edt(
+        free, sampling=cs, return_indices=True)
+    nearest = labels[ri, ci]
+    gap = num.full(flow.z.shape, num.inf)
+    for axis in (0, 1):
+        a = [slice(None), slice(None)]
+        b = [slice(None), slice(None)]
+        a[axis], b[axis] = slice(0, -1), slice(1, None)
+        a, b = tuple(a), tuple(b)
+        meet = free[a] & free[b] & (nearest[a] != nearest[b])
+        width = num.where(meet, dist[a] + dist[b], num.inf)
+        gap[a] = num.minimum(gap[a], width)
+        gap[b] = num.minimum(gap[b], width)
+    narrow = gap < across * h_max
+    if not narrow.any():
+        return None
+    # spread each midline cell's target across its gap, then grade beyond
+    to_mid, (ri, ci) = ndimage.distance_transform_edt(
+        ~narrow, sampling=cs, return_indices=True)
+    width = gap[ri, ci]
+    edge = num.maximum(width / across, cs)
+    beyond = num.maximum(to_mid - 0.5 * width, 0.0)
+    if grade > 0.0:
+        target = edge + grade * beyond
+    else:
+        target = num.where(beyond > 0.0, num.inf, edge)
+    target[~free] = num.inf
+    return target
+
+
+# Meshes from the size field have this many triangles per unit of
+# sum(cell area / target area): the triangulator keeps each triangle below
+# its target, so the mean triangle is smaller than the target. Measured
+# 1.54 to 1.59 on the Merewether and Towradgi DEMs over a range of sizes.
+_TRIANGLES_PER_TARGET = 1.57
+
+
+def _estimated_triangles(h, inside, cs):
+    return _TRIANGLES_PER_TARGET * float(
+        (cs * cs / edge_to_area(h[inside])).sum())
+
+
+def suggest_dem_refinement(dem,
+                           maximum_triangle_area,
+                           minimum_triangle_area=None,
+                           channel_drainage_area=None,
+                           flood_depth=1.0,
+                           target_triangles=None,
+                           stream_ratio=1.5,
+                           bounding_polygon=None,
+                           interior_holes=None,
+                           grade=0.5,
+                           band=1.5,
+                           gaps=3,
+                           poly_geo_reference=None,
+                           verbose=False):
+    """Suggest ``streams`` and ``floodplain`` classes for a DEM.
+
+    A starting point for :func:`size_field_from_dem`,
+    :func:`create_pmesh_from_dem` and ``anuga.create_domain_from_dem``, to
+    inspect and adjust, worked out from the DEM's D8 routing:
+
+    - **Streams.** Drainage thresholds ten times apart, from a tenth of
+      the largest drainage area in the DEM (the main stem) down to
+      ``channel_drainage_area``, which starts the smallest class unless a
+      tenfold step lands within a factor of two of it. The largest
+      streams, where the water is
+      deepest, get the smallest triangles, and each smaller class an edge
+      ``stream_ratio`` times longer. The background edge is kept at least
+      ``stream_ratio`` times the coarsest stream edge.
+    - **Finest triangle.** ``minimum_triangle_area``, by default an
+      equilateral triangle with an edge of two DEM cells: finer triangles
+      resolve nothing that the DEM holds.
+    - **Floodplain.** Ground no more than ``flood_depth`` above the largest
+      streams, at the target of the next class. How far a flood
+      spreads depends on the flood, which the DEM cannot tell, so the
+      default of 1 (in the DEM's elevation units) is only a cautious
+      start; ``flood_depth=None`` leaves the floodplain out.
+    - **Budget.** With ``target_triangles``, the targets are adjusted so
+      that the estimated number of triangles matches it. A smaller budget
+      coarsens the stream classes together from the finest triangle up,
+      keeping their ratios, and leaves the background at
+      ``maximum_triangle_area`` until the streams reach it. A larger budget
+      refines the background, the streams staying at their finest. A
+      budget that cannot be met is warned of. Use the returned
+      ``maximum_triangle_area`` with the classes.
+    - **Holes.** Each gap between ``interior_holes``, or between a hole
+      and the domain's edge, is made about ``gaps`` target edges across.
+
+    Parameters
+    ----------
+    dem : str or (x, y, Z)
+        The DEM; see the module docstring.
+    maximum_triangle_area : float
+        Target area away from the streams and floodplain.
+    minimum_triangle_area : float, optional
+        Target area along the largest streams. Default: an equilateral
+        triangle with an edge of two DEM cells.
+    channel_drainage_area : float, optional
+        Drainage area (DEM units squared) below which no stream is
+        refined; the smallest class starts at or above it. Default: the
+        larger of 1000 DEM cells and 3e-3 of the largest drainage area.
+    flood_depth : float or None, optional
+        Height above the largest streams to refine. Default 1.
+    target_triangles : int, optional
+        Adjust the targets to give about this many triangles.
+    stream_ratio : float, optional
+        Ratio of target edges between neighbouring stream classes.
+        Default 1.5.
+    bounding_polygon, interior_holes, grade, band, gaps, poly_geo_reference :
+        As for :func:`size_field_from_dem`, except that ``gaps`` is 3 by
+        default. Give the same values there; ``gaps`` is returned.
+    verbose : bool, optional
+        Print the report.
+
+    Returns
+    -------
+    dict
+        ``maximum_triangle_area``, ``streams``, ``floodplain`` and
+        ``gaps``, ready to pass on, and ``report``: the DEM cell size, the
+        channel and largest drainage areas, the stream length and floodplain
+        area of each class, the smallest target edge,
+        ``estimated_triangles``, and ``target_reached`` (None without a
+        budget). The
+        estimate is from the size field alone (within the bounding polygon,
+        outside the holes); ``regions`` and breaklines add to it.
+    """
+    if not maximum_triangle_area > 0.0:
+        raise ValueError('maximum_triangle_area must be positive')
+    if minimum_triangle_area is not None and not minimum_triangle_area > 0.0:
+        raise ValueError('minimum_triangle_area must be positive')
+    if target_triangles is not None and not target_triangles > 0:
+        raise ValueError('target_triangles must be positive')
+    if not stream_ratio >= 1.0:
+        raise ValueError('stream_ratio must be at least 1')
+    if gaps is not None and not gaps > 0.0:
+        raise ValueError('gaps must be positive')
+
+    grid = _Grid(dem)
+    if bounding_polygon is not None:
+        bounding_polygon = _absolute(bounding_polygon, poly_geo_reference)
+    holes = [_absolute(h, poly_geo_reference) for h in interior_holes or []]
+    flow = _Flow(grid, bounding_polygon, holes)
+    cs = grid.cellsize
+    drained = flow.drainage_area
+    inside = num.isfinite(flow.z)
+    outlet = float(drained.max())
+
+    floor = float(area_to_edge(minimum_triangle_area)) \
+        if minimum_triangle_area is not None else 2.0 * cs
+    if channel_drainage_area is None:
+        channel_drainage_area = max(1000.0 * cs * cs, 3e-3 * outlet)
+    channel_drainage_area = float(channel_drainage_area)
+    thresholds = []
+    a = 0.1 * outlet
+    while a >= channel_drainage_area:
+        thresholds.insert(0, a)
+        a *= 0.1
+    # the smallest class starts at the channel start, unless a tenfold
+    # step already lands within a factor of two of it
+    if channel_drainage_area <= outlet and (
+            not thresholds or thresholds[0] > 2.0 * channel_drainage_area):
+        thresholds.insert(0, channel_drainage_area)
+    hand = {}
+
+    h_user = float(area_to_edge(maximum_triangle_area))
+    # nothing to refine when the finest triangle is no finer than the rest
+    n = len(thresholds) if floor < h_user else 0
+    # gaps between holes are set by the holes alone, whatever the scale
+    gap_h = None if gaps is None else _gap_edges(flow, gaps, grade, num.inf)
+
+    def classes(scale):
+        # scale >= 1 coarsens the streams from the finest edge up, the
+        # background staying at least stream_ratio above the coarsest
+        # stream; scale < 1 refines the background only, down to that
+        # same limit.  Either way the count of triangles falls as the
+        # scale grows.
+        h_main = floor * max(scale, 1.0)
+        h_top = max(h_user * min(scale, 1.0), h_main * stream_ratio ** n)
+        if n == 0:
+            return float(edge_to_area(h_user * scale)), [], []
+        # thresholds run smallest first; the largest stream gets h_main
+        edges = [h_main * stream_ratio ** (n - 1 - k) for k in range(n)]
+        streams = [(t, float(edge_to_area(e)))
+                   for t, e in zip(thresholds, edges)]
+        floodplain = []
+        if flood_depth is not None and flood_depth > 0.0:
+            # measured from the largest streams, at the next class's edge
+            floodplain = [(float(flood_depth), thresholds[n - 1],
+                           float(edge_to_area(edges[max(n - 2, 0)])))]
+        return float(edge_to_area(h_top)), streams[::-1], floodplain
+
+    def triangles(scale):
+        top, streams, floodplain = classes(scale)
+        h = _class_edges(flow, float(area_to_edge(top)), streams, floodplain,
+                         grade, band, hand=hand)
+        if gap_h is not None:
+            num.minimum(h, gap_h, out=h)
+        return _estimated_triangles(h, inside, cs), h
+
+    scale = 1.0
+    if target_triangles is not None:
+        # Fewer triangles as the scale grows; bisect on its logarithm
+        lo, hi = -4.0, 4.0
+        for _ in range(40):
+            mid = 0.5 * (lo + hi)
+            if triangles(10.0 ** mid)[0] > target_triangles:
+                lo = mid
+            else:
+                hi = mid
+            if hi - lo < 1e-3:
+                break
+        scale = 10.0 ** hi
+
+    top, streams, floodplain = classes(scale)
+    estimate, h = triangles(scale)
+    target_reached = None
+    if target_triangles is not None:
+        target_reached = abs(estimate - target_triangles) \
+            <= 0.1 * target_triangles
+        if not target_reached:
+            import warnings
+            warnings.warn(
+                'suggest_dem_refinement: about %d triangles, not the %d '
+                'asked for; %s' % (
+                    estimate, target_triangles,
+                    'the streams are already at the finest triangle and the '
+                    'background at stream_ratio above them'
+                    if estimate < target_triangles else
+                    'the gaps between holes alone need more'),
+                stacklevel=2)
+    report = {
+        'cellsize': cs,
+        'channel_drainage_area': channel_drainage_area,
+        'largest_drainage_area': outlet,
+        'streams': [(d, a, float((drained >= d).sum() * cs))
+                    for d, a in streams],
+        'floodplain': [(z, d, a, float((hand[d] <= z).sum() * cs * cs))
+                       for z, d, a in floodplain],
+        'minimum_edge': float(h[inside].min()) if inside.any() else None,
+        'estimated_triangles': int(round(estimate)),
+        'target_reached': target_reached,
+    }
+    if verbose:
+        print('DEM cells %g; channel start %g, largest drainage %g'
+              % (cs, report['channel_drainage_area'], outlet))
+        print('    background -> area %g' % top)
+        for d, a, length in report['streams']:
+            print('    streams draining >= %g -> area %g: %.0f long'
+                  % (d, a, length))
+        for z, d, a, area in report['floodplain']:
+            print('    within %g above a stream draining >= %g -> area %g: '
+                  '%.0f in area' % (z, d, a, area))
+        print('    smallest edge %.3g; about %d triangles'
+              % (report['minimum_edge'], report['estimated_triangles']))
+    return {'maximum_triangle_area': top, 'streams': streams,
+            'floodplain': floodplain, 'gaps': gaps, 'report': report}
 
 
 def create_pmesh_from_dem(dem,
@@ -291,6 +600,7 @@ def create_pmesh_from_dem(dem,
                           interior_holes=None,
                           grade=0.5,
                           band=1.5,
+                          gaps=None,
                           size_field=None,
                           relax_passes=30,
                           poly_geo_reference=None,
@@ -314,7 +624,7 @@ def create_pmesh_from_dem(dem,
         ``right``, ``top`` and ``left``.
     boundary_tags : dict, optional
         As for :func:`create_pmesh_from_regions`.
-    streams, floodplain, regions, grade, band :
+    streams, floodplain, regions, grade, band, gaps :
         As for :func:`size_field_from_dem`.
     interior_holes : list of polygons, optional
         Holes in the mesh (buildings, say); water is routed around them.
@@ -350,7 +660,7 @@ def create_pmesh_from_dem(dem,
         dem, maximum_triangle_area, streams=streams, floodplain=floodplain,
         regions=regions,
         bounding_polygon=None if absolute_outline else bounding_polygon,
-        interior_holes=interior_holes, grade=grade, band=band,
+        interior_holes=interior_holes, grade=grade, band=band, gaps=gaps,
         poly_geo_reference=poly_geo_reference, verbose=verbose)
     if size_field is not None:
         field = _finer(field, size_field)
