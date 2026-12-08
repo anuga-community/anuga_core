@@ -921,6 +921,14 @@ int gpu_domain_map_arrays(struct gpu_domain *GD) {
         #pragma omp target enter data map(to: veg_m[0:n], veg_d[0:n], veg_h[0:n])
     }
 
+    // Voellmy friction fields: input, set once from Python.
+    if (GD->D.voellmy_mode > 0) {
+        double *vmu = GD->D.voellmy_mu_centroid_values;
+        double *vxi = GD->D.voellmy_xi_centroid_values;
+        double *vcs = GD->D.voellmy_cos_centroid_values;
+        #pragma omp target enter data map(to: vmu[0:n], vxi[0:n], vcs[0:n])
+    }
+
     // Map halo exchange arrays if we have neighbors
     if (H->num_neighbors > 0) {
         int send_size = H->total_send_size;
@@ -1402,6 +1410,13 @@ void gpu_domain_unmap_arrays(struct gpu_domain *GD) {
         double *veg_d = GD->D.veg_diameter_centroid_values;
         double *veg_h = GD->D.veg_height_centroid_values;
         #pragma omp target exit data map(delete: veg_m[0:n], veg_d[0:n], veg_h[0:n])
+    }
+
+    if (GD->D.voellmy_mode > 0) {
+        double *vmu = GD->D.voellmy_mu_centroid_values;
+        double *vxi = GD->D.voellmy_xi_centroid_values;
+        double *vcs = GD->D.voellmy_cos_centroid_values;
+        #pragma omp target exit data map(delete: vmu[0:n], vxi[0:n], vcs[0:n])
     }
 
     // Unmap halo arrays

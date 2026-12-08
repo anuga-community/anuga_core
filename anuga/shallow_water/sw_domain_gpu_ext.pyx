@@ -179,6 +179,10 @@ cdef extern from "gpu_domain.h" nogil:
         double* veg_density_centroid_values
         double* veg_diameter_centroid_values
         double* veg_height_centroid_values
+        int64_t voellmy_mode
+        double* voellmy_mu_centroid_values
+        double* voellmy_xi_centroid_values
+        double* voellmy_cos_centroid_values
         int64_t sediment_friction_mode
         double sediment_manning_ll
         int64_t sediment_wilson_bed
@@ -1015,6 +1019,18 @@ cdef void get_domain_pointers(gpu_domain *GD, object domain_object):
         D.veg_density_centroid_values = NULL
         D.veg_diameter_centroid_values = NULL
         D.veg_height_centroid_values = NULL
+    D.voellmy_mode = getattr(domain_object, 'voellmy_mode', 0)
+    if D.voellmy_mode > 0:
+        veg1 = domain_object.quantities['voellmy_mu'].centroid_values
+        D.voellmy_mu_centroid_values = &veg1[0]
+        veg1 = domain_object.quantities['voellmy_xi'].centroid_values
+        D.voellmy_xi_centroid_values = &veg1[0]
+        veg1 = domain_object.quantities['voellmy_cos'].centroid_values
+        D.voellmy_cos_centroid_values = &veg1[0]
+    else:
+        D.voellmy_mu_centroid_values = NULL
+        D.voellmy_xi_centroid_values = NULL
+        D.voellmy_cos_centroid_values = NULL
     D.sediment_friction_mode = getattr(domain_object, 'sediment_friction_mode', 0)
     D.sediment_manning_ll = getattr(domain_object, 'sediment_manning_ll', 0.065)
     D.sediment_wilson_bed = getattr(domain_object, 'sediment_wilson_bed', 0)

@@ -229,6 +229,9 @@ void gpu_manning_friction(struct gpu_domain *GD) {
     }
     // Vegetation drag (spec 8) on top of Manning; returns at once when off.
     core_vegetation_friction_semi_implicit(&GD->D);
+    // Voellmy friction; returns at once when off. The fused update kernels
+    // inline it, so this runs only on the separate-kernel paths.
+    core_voellmy_friction_semi_implicit(&GD->D);
 
     // Count FLOPs: 15 FLOPs per element (sqrt, pow, semi-implicit)
     if (GD->flops.enabled) {
