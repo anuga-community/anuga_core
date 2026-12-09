@@ -82,6 +82,14 @@ jobs:
         # 2026/04/06: dropped 3.9 -- X | Y union type syntax requires Python>=3.10
         python-version: ${{ fromJSON(inputs.python_versions || '["3.10", "3.11", "3.12", "3.13", "3.14", "3.15"]') }}
 
+        # macOS runners are scarce (since late 2026 GitHub often cancels
+        # macOS jobs it cannot place, before they run a step), so a PR into
+        # anything but main runs macOS on the oldest and newest Python only,
+        # as the nightly watchdog does: macOS faults here have been
+        # toolchain-shaped, not version-shaped. PRs into main, pushes and
+        # calls keep the full matrix.
+        exclude: ${{ fromJSON(github.event_name == 'pull_request' && github.base_ref != 'main' && '[{"os":"macos-latest", "python-version":"3.11"}, {"os":"macos-latest", "python-version":"3.12"}, {"os":"macos-latest", "python-version":"3.13"}, {"os":"macos-latest", "python-version":"3.15"}]' || '[]') }}
+
     steps:
       - uses: actions/checkout@v7
         with:
