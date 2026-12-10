@@ -3046,6 +3046,78 @@ class Test_Sww2Dem(unittest.TestCase):
             except OSError:
                 pass
 
+    def test_sww2dem_centroids_max(self):
+        """location='centroids' grids triangle values, uses the stored
+        running maxima, and gives consistent stage, depth and elevation."""
+        from anuga.file_conversion.sww2dem import sww2dem
+
+        cwd = os.getcwd()
+        with tempfile.TemporaryDirectory() as tmp:
+            os.chdir(tmp)
+            try:
+                domain = anuga.rectangular_cross_domain(
+                    20, 10, len1=200., len2=100., origin=(307000., 6193000.))
+                domain.set_name('centroid_max')
+                domain.set_quantity('elevation',
+                                    lambda x, y: -x/100. + 0.3*num.sin(y/10.))
+                domain.set_quantity('friction', 0.03)
+                domain.set_quantity('stage', expression='elevation')
+                Br = anuga.Reflective_boundary(domain)
+                Bd = anuga.Dirichlet_boundary([0.5, 0., 0.])
+                domain.set_boundary({'left': Bd, 'right': Br,
+                                     'top': Br, 'bottom': Br})
+                domain.set_collect_max_quantities()
+                # Long yieldstep so the stored frames miss the peak
+                for _ in domain.evolve(yieldstep=50., finaltime=300.):
+                    pass
+
+                fid = NetCDFFile('centroid_max.sww', netcdf_mode_r)
+                stage_frames = num.array(fid.variables['stage_c'][:])
+                max_stage_c = num.array(fid.variables['max_stage_c'][:])
+                elevation_c = num.array(fid.variables['elevation_c'][:])
+                fid.close()
+                assert (max_stage_c - stage_frames.max(axis=0)).max() > 0.01
+
+                def grid(quantity, **kw):
+                    name = '%s_%s.asc' % (quantity, kw.get('location', 'v'))
+                    sww2dem('centroid_max.sww', name, quantity=quantity,
+                            reduction=max, cellsize=5.0,
+                            number_of_decimal_places=9, **kw)
+                    values = num.loadtxt(name, skiprows=6)
+                    return num.ma.masked_equal(values, -9999.0)
+
+                stage = grid('stage', location='centroids')
+                depth = grid('depth', location='centroids')
+                elev = grid('elevation', location='centroids')
+
+                # Exactly consistent, to the float32 storage of the sww file
+                assert num.ma.allclose(stage - elev, depth, atol=1.0e-3)
+
+                # Each cell carries the value of one triangle
+                for values, tri in [(stage, max_stage_c), (elev, elevation_c)]:
+                    v = values.compressed()
+                    nearest = num.abs(v[:, None] - tri[None, :]).min(axis=1)
+                    assert nearest.max() < 1.0e-5
+
+                # The stored running maximum is used ...
+                assert num.isclose(stage.max(), max_stage_c.max())
+
+                # ... unless the caller opts out
+                frame = grid('stage', location='centroids',
+                             use_max_quantities=False)
+                assert num.isclose(frame.max(), stage_frames.max())
+                assert (stage - frame).max() > 0.01
+
+                # The default vertex mode is unchanged and sees only frames
+                vertex = grid('stage')
+                assert vertex.max() <= stage_frames.max() + 1.0e-5
+
+                with self.assertRaises(ValueError):
+                    sww2dem('centroid_max.sww', 'bad.asc', quantity='stage',
+                            location='edges')
+            finally:
+                os.chdir(cwd)
+
 
 
 #################################################################################
