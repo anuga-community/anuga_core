@@ -418,6 +418,9 @@ int gpu_domain_init(struct gpu_domain *GD, MPI_Comm comm, int rank, int nprocs) 
     GD->rate_ops.num_operators = 0;
     GD->rate_ops.capacity = 0;
     GD->rate_ops.initialized = 0;
+    GD->rate_ops.batch_n = 0;
+    GD->rate_ops.batch_idx = NULL;
+    GD->rate_ops.batch_slot = NULL;
 
     // Initialize inlet operators to empty (heap-allocated on first use)
     GD->inlet_ops.ops = NULL;

@@ -490,6 +490,11 @@ def set_omp_num_threads(omp_num_threads: int | None = None, verbose: bool = True
 # reproduced with; 0 falls back to the reference height a.
 TWO_LAYER_FRACTION = 0.2
 
+def _gpu_rate_batch_enabled():
+    import os
+    return os.environ.get('ANUGA_GPU_RATE_BATCH', '1') != '0'
+
+
 class Domain(Generic_Domain):
     """Object which encapulates the shallow water model
 
@@ -8310,8 +8315,25 @@ A sediment fraction is a tracer -- so it is transported by the machinery of
         # per timestep.
         self._gpu_host_writes_suppressed = (gpu_mode and needs_cpu_sync)
         culverts_done = False
+
+        # Runs of consecutive rain (rate) operators go to one kernel each; see
+        # anuga/operators/gpu_rate_batch.py. Not while the host copy is the live
+        # one (needs_cpu_sync), and ANUGA_GPU_RATE_BATCH=0 turns it off.
+        plan = None
+        if gpu_mode and not needs_cpu_sync and _gpu_rate_batch_enabled():
+            if getattr(self, '_gpu_rate_batcher', None) is None:
+                from anuga.operators.gpu_rate_batch import GPURateBatcher
+                self._gpu_rate_batcher = GPURateBatcher(self)
+            if self._gpu_rate_batcher.has_batches(self.fractional_step_operators):
+                plan = self._gpu_rate_batcher.plan
+        if plan is None:
+            plan = [('op', o) for o in self.fractional_step_operators]
+
         try:
-            for operator in self.fractional_step_operators:
+            for kind, operator in plan:
+                if kind == 'batch':
+                    self._gpu_rate_batcher.apply_batch(operator)
+                    continue
                 if gpu_culverts_active and operator in self.gpu_culvert_manager.operators:
                     # Fire the whole batched culvert cycle in the slot of the FIRST
                     # culvert, then skip the rest — they were handled by that batch.

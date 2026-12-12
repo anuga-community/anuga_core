@@ -234,6 +234,12 @@ struct rate_operators {
     int num_operators;              // Number of active operators
     int capacity;                   // Allocated size of ops array (0 = uninitialised)
     int initialized;
+    // Batch of scalar-rate operators applied in one kernel (gpu_rate_batch_*):
+    // their triangles concatenated, and the operator (slot) of each entry.
+    // Owned here, mapped while set; freed by gpu_rate_operators_finalize_all.
+    int batch_n;
+    int *batch_idx;
+    int *batch_slot;
 };
 
 // Inlet operator info - for GPU-accelerated inlet operations
@@ -721,6 +727,20 @@ void gpu_rate_operator_tracers_apply(struct gpu_domain *GD, int op_id,
 
 double gpu_rate_operator_apply(struct gpu_domain *GD, int op_id,
                                double rate, double factor, double timestep);
+
+// Several scalar-rate operators in one kernel (Rate_operator batches).
+// gpu_rate_batch_set copies idx (the operators' triangles, concatenated) and
+// slot (the operator each entry belongs to) into GD and maps them, replacing any
+// earlier set; nent 0 just clears. Within one applied range the triangle sets
+// must be disjoint, so the order the operators run in cannot matter.
+// gpu_rate_batch_apply adds lr[slot[e]] to the stage of idx[e] for entries
+// e0 <= e < e1: lr[s] is operator s's factor * timestep * rate, the product
+// gpu_rate_operator_apply adds, and a NaN skips the operator (the caller applies
+// it on its own, e.g. a negative rate). No reduction and no copy back: the
+// caller knows each operator's influx from its areas. Returns 0, or -1 if the
+// range is not within the set.
+int gpu_rate_batch_set(struct gpu_domain *GD, int nent, const int *idx, const int *slot);
+int gpu_rate_batch_apply(struct gpu_domain *GD, int e0, int e1, int nops, const double *lr);
 
 // Apply rate operator with per-cell rate array (for quantity-type rates)
 // rate_array: array of rate values, one per cell in indices

@@ -172,6 +172,8 @@ void gpu_rate_operator_finalize(struct gpu_domain *GD, int op_id) {
     GD->rate_ops.num_operators--;
 }
 
+static void rate_batch_clear(struct rate_operators *RO);
+
 void gpu_rate_operators_finalize_all(struct gpu_domain *GD) {
     struct rate_operators *RO = &GD->rate_ops;
     for (int i = 0; i < RO->capacity; i++) {
@@ -179,6 +181,7 @@ void gpu_rate_operators_finalize_all(struct gpu_domain *GD) {
             gpu_rate_operator_finalize(GD, i);
         }
     }
+    rate_batch_clear(RO);
     if (RO->ops) { free(RO->ops); RO->ops = NULL; }
     RO->capacity = 0;
     RO->initialized = 0;
@@ -280,6 +283,64 @@ void gpu_rate_operator_tracers_apply(struct gpu_domain *GD, int op_id,
     #pragma omp target exit data map(delete: cin[0:ns], cry[0:ns])
     free(cin);
     free(cry);
+}
+
+static void rate_batch_clear(struct rate_operators *RO) {
+    if (RO->batch_n > 0 && RO->batch_idx && RO->batch_slot) {
+        int n = RO->batch_n;
+        int *idx = RO->batch_idx;
+        int *slot = RO->batch_slot;
+        #pragma omp target exit data map(delete: idx[0:n], slot[0:n])
+    }
+    free(RO->batch_idx);
+    free(RO->batch_slot);
+    RO->batch_idx = NULL;
+    RO->batch_slot = NULL;
+    RO->batch_n = 0;
+}
+
+int gpu_rate_batch_set(struct gpu_domain *GD, int nent, const int *idx_in, const int *slot_in) {
+    struct rate_operators *RO = &GD->rate_ops;
+    rate_batch_clear(RO);
+    if (nent <= 0) return 0;
+    int *idx = (int *) malloc((size_t) nent * sizeof(int));
+    int *slot = (int *) malloc((size_t) nent * sizeof(int));
+    if (!idx || !slot) {
+        free(idx);
+        free(slot);
+        gpu_set_error(GD, "Failed to allocate the rate operator batch");
+        return -1;
+    }
+    memcpy(idx, idx_in, (size_t) nent * sizeof(int));
+    memcpy(slot, slot_in, (size_t) nent * sizeof(int));
+    #pragma omp target enter data map(to: idx[0:nent], slot[0:nent])
+    RO->batch_idx = idx;
+    RO->batch_slot = slot;
+    RO->batch_n = nent;
+    return 0;
+}
+
+int gpu_rate_batch_apply(struct gpu_domain *GD, int e0, int e1, int nops, const double *lr) {
+    struct rate_operators *RO = &GD->rate_ops;
+    if (e0 < 0 || e1 > RO->batch_n || e0 > e1) return -1;
+    if (e0 == e1 || nops <= 0) return 0;
+    double * restrict stage_c = GD->D.stage_centroid_values;
+    const int * restrict idx = RO->batch_idx;
+    const int * restrict slot = RO->batch_slot;
+    #ifdef CPU_ONLY_MODE
+    #pragma omp parallel for
+    #else
+    #pragma omp target teams distribute parallel for map(to: lr[0:nops])
+    #endif
+    for (int e = e0; e < e1; e++) {
+        const double r = lr[slot[e]];
+        if (r == r) stage_c[idx[e]] += r;
+    }
+    if (GD->flops.enabled) {
+        GD->flops.rate_operator_flops += (uint64_t) (e1 - e0) * FLOPS_RATE_OPERATOR;
+        GD->flops.rate_operator_calls++;
+    }
+    return 0;
 }
 
 double gpu_rate_operator_apply(struct gpu_domain *GD, int op_id,

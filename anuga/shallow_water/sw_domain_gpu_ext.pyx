@@ -419,6 +419,8 @@ cdef extern from "gpu_domain.h" nogil:
                                          const double *c_in, const int *carry, int ns)
     double gpu_rate_operator_apply(gpu_domain *GD, int op_id,
                                    double rate, double factor, double timestep)
+    int gpu_rate_batch_set(gpu_domain *GD, int nent, const int *idx, const int *slot)
+    int gpu_rate_batch_apply(gpu_domain *GD, int e0, int e1, int nops, const double *lr)
     double gpu_rate_operator_apply_array(gpu_domain *GD, int op_id,
                                          double *rate_array, int rate_array_size,
                                          int use_indices_into_rate,
@@ -2759,6 +2761,33 @@ def rate_operator_tracers_apply_gpu(GPUDomain gpu_dom, int op_id, object c_in, o
     if ns == 0:
         return
     gpu_rate_operator_tracers_apply(&gpu_dom.GD, op_id, &c_np[0], &k_np[0], ns)
+
+
+def rate_batch_set_gpu(GPUDomain gpu_dom, np.ndarray[int, ndim=1, mode="c"] idx not None,
+                       np.ndarray[int, ndim=1, mode="c"] slot not None):
+    """Store and map a rate-operator batch: idx the operators' triangles,
+    concatenated, slot the operator of each entry (copied; replaces any earlier
+    batch; empty arrays clear it). See gpu_rate_batch_apply in gpu_domain.h."""
+    if idx.shape[0] != slot.shape[0]:
+        raise ValueError("idx and slot differ in length")
+    cdef int n = <int> idx.shape[0]
+    cdef int err
+    if n == 0:
+        err = gpu_rate_batch_set(&gpu_dom.GD, 0, NULL, NULL)
+    else:
+        err = gpu_rate_batch_set(&gpu_dom.GD, n, &idx[0], &slot[0])
+    if err != 0:
+        raise MemoryError("could not set the rate operator batch")
+
+
+def rate_batch_apply_gpu(GPUDomain gpu_dom, int e0, int e1,
+                         np.ndarray[double, ndim=1, mode="c"] lr not None):
+    """Add lr[slot[e]] to the stage of triangle idx[e] for batch entries
+    e0 <= e < e1, in one kernel (a NaN in lr skips its operator)."""
+    if lr.shape[0] == 0 or e1 <= e0:
+        return
+    if gpu_rate_batch_apply(&gpu_dom.GD, e0, e1, <int> lr.shape[0], &lr[0]) != 0:
+        raise IndexError("rate batch range outside the batch")
 
 
 def apply_rate_operator_gpu(GPUDomain gpu_dom, int op_id,
