@@ -23,6 +23,7 @@ python_sources = [
   'kinematic_viscosity_operator.py',
   'mannings_operator.py',
   'rate_operators.py',
+  'gpu_rate_batch.py',
   'sanddune_erosion_operator.py',
   'set_elevation_operator.py',
   'set_elevation.py',
