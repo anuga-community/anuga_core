@@ -86,9 +86,19 @@ static inline int _anuga_omp_get_initial_device(void) { return 0; }
 // GPU MODE - OpenMP target offloading
 // ============================================================================
 
-// Parallel loops on device
+// Parallel loops on device.  `teams loop` is the nvc default.  Defining
+// ANUGA_OMP_TEAMS_DPF selects the explicit `teams distribute parallel for`
+// form instead: amdclang (ROCm) runs `teams loop` about 11x slower on an
+// MI250X, so LLVM/AMD builds should pass -DANUGA_OMP_TEAMS_DPF.  Leave it
+// off for nvc: nvc 25.9 stops with an internal error on core_kernels.c in
+// this form.
+#ifdef ANUGA_OMP_TEAMS_DPF
+#define OMP_PARALLEL_LOOP _Pragma("omp target teams distribute parallel for")
+#define OMP_PARALLEL_LOOP_SIMD _Pragma("omp target teams distribute parallel for")
+#else
 #define OMP_PARALLEL_LOOP _Pragma("omp target teams loop")
 #define OMP_PARALLEL_LOOP_SIMD _Pragma("omp target teams loop")
+#endif
 
 // Reductions on device - use DO_PRAGMA to allow variable name expansion
 // Note: Using distribute parallel for for better reduction support
