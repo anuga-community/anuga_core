@@ -1054,6 +1054,39 @@ def make_grid(data, lats, lons, fileName, EPSG_CODE=None, proj4string=None,
 
 ##################################################################################
 
+# Make_Geotif output quantity -> running-maximum variable written to the sww
+# file by Collect_max_quantities_operator (domain.set_collect_max_quantities).
+_MAX_CENTROID_QUANTITIES = {'stage': 'max_stage_c',
+                            'depth': 'max_depth_c',
+                            'velocity': 'max_speed_c',
+                            'depthIntegratedVelocity': 'max_uh_c'}
+
+
+def _read_max_centroid_quantities(swwFile, number_of_triangles):
+    """Return {output_quantity: array} for the running maxima in swwFile.
+
+    Only variables with one value per triangle are returned, so a file whose
+    max_*_c arrays do not match the centroids is ignored rather than misread.
+    """
+    max_c = {}
+    fid = NetCDFFile(swwFile)
+    try:
+        for quantity, varname in _MAX_CENTROID_QUANTITIES.items():
+            if varname not in fid.variables:
+                continue
+            values = numpy.ma.filled(
+                numpy.ma.asarray(fid.variables[varname][:]).astype(float),
+                numpy.nan)
+            if values.ndim == 2:
+                # Stored per frame: the last frame holds the running maximum
+                values = values[-1, :]
+            if values.shape == (number_of_triangles,):
+                max_c[quantity] = values
+    finally:
+        fid.close()
+    return max_c
+
+
 def Make_Geotif(swwFile=None,
              output_quantities=['depth'],
              myTimeStep=0, CellSize=100.0,
@@ -1067,7 +1100,8 @@ def Make_Geotif(swwFile=None,
              internal_holes=None,
              verbose=False,
              k_nearest_neighbours=3,
-             creation_options=[]):
+             creation_options=[],
+             use_max_quantities=True):
     """
         Make a georeferenced tif by nearest-neighbour interpolation of sww file outputs (or a 3-column array with xyz Points)
 
@@ -1094,6 +1128,14 @@ def Make_Geotif(swwFile=None,
                 internal_holes -- a list of polygons. If present, do not set values of raster cells inside these polygons.
                 k_nearest_neighbours -- how many neighbours to use in interpolation. If k>1, inverse-distance-weighted interpolation is used
                 creation_options -- list of tif creation options for rasterio, e.g. ['COMPRESS=DEFLATE']
+                use_max_quantities -- with myTimeStep='max', use the running maxima
+                             (max_stage_c, max_depth_c, max_speed_c, max_uh_c) when the sww
+                             file has them, i.e. when the run called
+                             domain.set_collect_max_quantities(). These are the maxima
+                             over every internal timestep, not just the stored frames.
+                             Quantities without a stored maximum, and files without
+                             them, fall back to the max over the stored frames.
+                             Set False to always use the stored frames.
     """
 
     import scipy.io
@@ -1159,6 +1201,13 @@ def Make_Geotif(swwFile=None,
         # Get ANUGA points
         swwX = p2.x + xllcorner
         swwY = p2.y + yllcorner
+
+        # Running maxima stored during the run, if any
+        max_c = {}
+        if myTimeStep == ['max'] and use_max_quantities:
+            max_c = _read_max_centroid_quantities(swwFile, len(swwX))
+            if verbose and max_c:
+                print('Using stored running maxima for', sorted(max_c))
     else:
         # Get the point data from the 3-column array
         if(xyzPoints.shape[1] != 3):
@@ -1252,7 +1301,13 @@ def Make_Geotif(swwFile=None,
                 # p2.stage is an array of dimension (1, number_of_pointS).
                 myTS = 0
 
-            if(type(myTS) == int):
+            if(type(myTS) == int and output_quantity in max_c):
+                gridq = max_c[output_quantity]
+                if(output_quantity == 'depth'):
+                    gridq = gridq*(gridq>0.)
+                gridq = myInterpFun(gridq)
+                timestepString = 'max'
+            elif(type(myTS) == int):
                 if(output_quantity == 'stage'):
                     gridq = myInterpFun(p2.stage[myTS,:])
                 if(output_quantity == 'depth'):
