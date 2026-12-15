@@ -145,6 +145,11 @@ class GPU_OMP_interface:
         from anuga.shallow_water.sw_domain_gpu_ext import prepare_yield_gpu
         return prepare_yield_gpu(self.gpu_dom)
 
+    def refresh_scalar_parameters(self):
+        """Copy the domain's scalar solver settings (low_froude, CFL, betas, ...) to the GPU domain again."""
+        from anuga.shallow_water.sw_domain_gpu_ext import refresh_scalar_parameters_gpu
+        refresh_scalar_parameters_gpu(self.gpu_dom, self.domain)
+
     def report_flux_path(self):
         """Print the flux kernel in use, with the other start-up messages."""
         from anuga.shallow_water.sw_domain_gpu_ext import report_flux_path_gpu
