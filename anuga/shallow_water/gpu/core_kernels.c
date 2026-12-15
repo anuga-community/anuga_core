@@ -177,6 +177,62 @@ static inline double core_ader_friction_factor(double g, double eta, double zs,
     double gamma = g * eta * eta * zs * speed / pow(h_e, seven_thirds);
     return 1.0 / (1.0 + gamma * dt);
 }
+
+// Voellmy friction. The momentum source is
+//     -g h S_f m/|m|,   S_f = mu cos(theta) + |u|^2 / (xi h),
+// two terms treated differently:
+//
+// Turbulent drag, g |m| m / (xi h^2): a rate gamma = g |m| / (xi h^2),
+// accumulated into the semi-implicit update and applied as the division
+// m <- m* / (1 + gamma dt), exactly as Manning drag is (it is Chezy drag with
+// C^2 = xi).
+//
+// Coulomb friction, mu g h cos(theta) m/|m|: a force of fixed size, so as a
+// rate (mu g h cos / |m|) the division form removes only
+// dt a |m| / (|m| + dt a) a step (a = mu g h cos) -- 12% short on a coarse
+// test -- and it weakens as the flow slows, so deposits would run too far.
+// It is applied instead as the exact step on the explicitly updated momentum
+//     m* <- m* max(0, 1 - dt a / |m*|),
+// BEFORE the semi-implicit division: friction can stop the flow but never
+// reverse it, a layer below the friction angle stays exactly at rest, and on
+// steady uniform flow (m* = q + dt g h S0) the step returns q exactly:
+//     (q + dt g h (S0 - mu cos)) / (1 + gamma dt) = q.
+// mu = 0 or xi = 0 switches that term off.
+static inline double core_voellmy_turbulent_gamma(double g, double xi, double h,
+                                                  double speed, double eps) {
+    if (h < eps || !(speed > 0.0) || !(xi > 0.0)) return 0.0;
+    return g * speed / (xi * h * h);
+}
+
+static inline void core_coulomb_step(double g, double mu, double cosb, double h,
+                                     double eps, double dt,
+                                     double *mx, double *my) {
+    if (!(mu > 0.0) || h < eps || dt == 0.0) return;
+    const double s = sqrt((*mx) * (*mx) + (*my) * (*my));
+    if (!(s > 0.0)) return;
+    double f = 1.0 - dt * mu * g * h * cosb / s;
+    if (f < 0.0) f = 0.0;
+    *mx *= f;
+    *my *= f;
+}
+
+// The ADER-2 predictor's drag factor with the Voellmy turbulent term added;
+// the caller applies the Coulomb step to the shifted momentum first.
+static inline double core_ader_friction_factor_v(double g, double eta, double zs,
+                                                 double eps, double seven_thirds,
+                                                 double h_e, double uh_e,
+                                                 double vh_e, double dt,
+                                                 int voellmy, double xi) {
+    double fac = core_ader_friction_factor(g, eta, zs, eps, seven_thirds,
+                                           h_e, uh_e, vh_e, dt);
+    if (voellmy && dt != 0.0) {
+        double gam = core_voellmy_turbulent_gamma(
+            g, xi, h_e, sqrt(uh_e * uh_e + vh_e * vh_e), eps);
+        // 1/(1 + (gm + gv) dt) from fac = 1/(1 + gm dt)
+        fac = 1.0 / (1.0 / fac + gam * dt);
+    }
+    return fac;
+}
 #pragma omp end declare target
 
 // The edge pass: the second-order reconstruction proper.  Reads the
@@ -228,6 +284,10 @@ void core_extrapolate_edge_pass_on(struct domain *D, double predictor_dt,
     double * restrict height_ev = D->height_edge_values;
     double * restrict friction_cv = D->friction_centroid_values;   // predictor drag
     const int sloped_mannings = (int)D->use_sloped_mannings;
+    const int voellmy = (D->voellmy_mode > 0);                      // predictor drag
+    const double * restrict vmu_cv  = D->voellmy_mu_centroid_values;
+    const double * restrict vxi_cv  = D->voellmy_xi_centroid_values;
+    const double * restrict vcos_cv = D->voellmy_cos_centroid_values;
 
     anuga_geom_t * restrict centroid_coords = D->centroid_coordinates;
     anuga_geom_t * restrict edge_coords = D->edge_coordinates;
@@ -676,16 +736,22 @@ void core_extrapolate_edge_pass_on(struct domain *D, double predictor_dt,
                     // gamma from the PRE-shift state: that is what makes the
                     // step exact on steady uniform flow.  See the derivation
                     // above core_ader_friction_factor().
-                    double fac = core_ader_friction_factor(
+                    double fac = core_ader_friction_factor_v(
                         g_pred, eta_p, zs_p, minimum_allowed_height,
                         ANUGA_SEVEN_THIRDS, height_ev[k3 + i],
-                        xmom_ev[k3 + i], ymom_ev[k3 + i], predictor_dt);
+                        xmom_ev[k3 + i], ymom_ev[k3 + i], predictor_dt,
+                        voellmy, voellmy ? vxi_cv[k] : 0.0);
+                    const double h_pre = height_ev[k3 + i];
 
                     stage_ev[k3 + i] += predictor_dt * dw_dt;
                     double uh_e = xmom_ev[k3 + i] + predictor_dt * duh_dt;
                     double vh_e = ymom_ev[k3 + i] + predictor_dt * dvh_dt;
                     height_ev[k3 + i] = fmax(height_ev[k3 + i]
                                              + predictor_dt * dw_dt, 0.0);
+                    if (voellmy)
+                        core_coulomb_step(g_pred, vmu_cv[k], vcos_cv[k], h_pre,
+                                          minimum_allowed_height, predictor_dt,
+                                          &uh_e, &vh_e);
 
                     xmom_ev[k3 + i] = uh_e * fac;
                     ymom_ev[k3 + i] = vh_e * fac;
@@ -2413,6 +2479,15 @@ void core_update_conserved_quantities(struct domain *D, double timestep) {
     double * restrict xmom_siu = D->xmom_semi_implicit_update;
     double * restrict ymom_siu = D->ymom_semi_implicit_update;
 
+    // Voellmy Coulomb step (see core_coulomb_step); the turbulent term is
+    // already in the semi-implicit update.
+    const int voellmy = (D->voellmy_mode > 0);
+    const double g = D->g;
+    const double eps = D->minimum_allowed_height;
+    const double * restrict bed_cv  = D->bed_centroid_values;
+    const double * restrict vmu_cv  = D->voellmy_mu_centroid_values;
+    const double * restrict vcos_cv = D->voellmy_cos_centroid_values;
+
     // Tracer pointers are hoisted to FUNCTION SCOPE here, not loaded inside the
     // n_tracers > 0 guard as in the flux kernel. On a GPU build OMP_PARALLEL_LOOP
     // is 'omp target teams loop', and D itself is NOT mapped to the device, so a
@@ -2438,6 +2513,10 @@ void core_update_conserved_quantities(struct domain *D, double timestep) {
         double stage_new = stage_c + timestep * stage_eu[k];
         double xmom_new  = xmom_c  + timestep * xmom_eu[k];
         double ymom_new  = ymom_c  + timestep * ymom_eu[k];
+
+        if (voellmy)
+            core_coulomb_step(g, vmu_cv[k], vcos_cv[k], stage_c - bed_cv[k], eps,
+                              timestep, &xmom_new, &ymom_new);
 
         // Apply semi-implicit updates, reformulated to ONE division per quantity.
         // The original did two FP64 divisions per quantity (si = siu/c, then cv/denom
@@ -2501,7 +2580,9 @@ static inline void gpu_cell_forcing_update(
     double * restrict stage_siu, double * restrict xmom_siu,
     double * restrict ymom_siu,
     double * restrict stage_bk, double * restrict xmom_bk,
-    double * restrict ymom_bk) {
+    double * restrict ymom_bk,
+    int voellmy, const double * restrict vmu_cv,
+    const double * restrict vxi_cv, const double * restrict vcos_cv) {
 
     double stage_c = stage_cv[k];
     double xmom_c = xmom_cv[k];
@@ -2525,6 +2606,15 @@ static inline void gpu_cell_forcing_update(
         }
         x_siu += S * xmom_c;
         y_siu += S * ymom_c;
+
+        // Voellmy friction, inlined so every fused path (cell, edge-based,
+        // active set) applies it; see core_coulomb_step().
+        if (voellmy) {
+            double gam = core_voellmy_turbulent_gamma(
+                g, vxi_cv[k], stage_c - bed_cv[k], abs_mom, minimum_allowed_height);
+            x_siu -= gam * xmom_c;
+            y_siu -= gam * ymom_c;
+        }
     }
 
     // Explicit + semi-implicit update (single-division form; see
@@ -2532,6 +2622,12 @@ static inline void gpu_cell_forcing_update(
     double stage_new = stage_c + timestep * eu_stage;
     double xmom_new  = xmom_c  + timestep * eu_xmom;
     double ymom_new  = ymom_c  + timestep * eu_ymom;
+
+    // Voellmy Coulomb step on the explicit update, before the division; see
+    // core_coulomb_step().
+    if (apply_manning && voellmy)
+        core_coulomb_step(g, vmu_cv[k], vcos_cv[k], stage_c - bed_cv[k],
+                          minimum_allowed_height, timestep, &xmom_new, &ymom_new);
 
     double num;
 
@@ -2602,6 +2698,10 @@ void core_forcing_and_update_on(struct domain *D, double timestep,
     double * restrict bed_cv = D->bed_centroid_values;
     double * restrict height_cv = D->height_centroid_values;
     double * restrict friction_cv = D->friction_centroid_values;
+    const int voellmy = (D->voellmy_mode > 0);
+    const double * restrict vmu_cv  = D->voellmy_mu_centroid_values;
+    const double * restrict vxi_cv  = D->voellmy_xi_centroid_values;
+    const double * restrict vcos_cv = D->voellmy_cos_centroid_values;
 
     double * restrict stage_eu = D->stage_explicit_update;
     double * restrict xmom_eu = D->xmom_explicit_update;
@@ -2635,7 +2735,8 @@ void core_forcing_and_update_on(struct domain *D, double timestep,
                                 stage_eu[k], xmom_eu[k], ymom_eu[k],
                                 stage_cv, xmom_cv, ymom_cv, bed_cv, height_cv,
                                 friction_cv, stage_siu, xmom_siu, ymom_siu,
-                                stage_bk, xmom_bk, ymom_bk);
+                                stage_bk, xmom_bk, ymom_bk,
+                                voellmy, vmu_cv, vxi_cv, vcos_cv);
 
         if (n_tracers > 0) {
 #ifdef CPU_ONLY_MODE
@@ -3130,6 +3231,42 @@ void core_vegetation_friction_semi_implicit(struct domain *D) {
         const double S = -g * abs_mom / (Cv * Cv * h * h);
         xmom_siu[k] += S * uh;
         ymom_siu[k] += S * vh;
+    }
+}
+
+// ============================================================================
+// Voellmy friction, semi-implicit (standalone)
+// ============================================================================
+//
+// Accumulates the turbulent -gamma m into the semi-implicit update; see core_coulomb_step()
+// for the closure. For the paths that apply friction as a separate kernel
+// before a plain update (the legacy CPU step, and the GPU fallback for sloped
+// Manning or vegetation). The fused update kernels inline the same term.
+void core_voellmy_friction_semi_implicit(struct domain *D) {
+    if (D->voellmy_mode == 0) {
+        return;
+    }
+    const anuga_int n = D->number_of_elements;
+    const double g = D->g;
+    const double eps = D->minimum_allowed_height;
+
+    double * restrict stage_cv = D->stage_centroid_values;
+    double * restrict bed_cv = D->bed_centroid_values;
+    double * restrict xmom_cv = D->xmom_centroid_values;
+    double * restrict ymom_cv = D->ymom_centroid_values;
+    double * restrict vxi_cv = D->voellmy_xi_centroid_values;
+    double * restrict xmom_siu = D->xmom_semi_implicit_update;
+    double * restrict ymom_siu = D->ymom_semi_implicit_update;
+
+    OMP_PARALLEL_LOOP
+    for (anuga_int k = 0; k < n; k++) {
+        const double uh = xmom_cv[k];
+        const double vh = ymom_cv[k];
+        // Turbulent term only; the Coulomb step is in the update kernel.
+        const double gam = core_voellmy_turbulent_gamma(
+            g, vxi_cv[k], stage_cv[k] - bed_cv[k], sqrt(uh * uh + vh * vh), eps);
+        xmom_siu[k] -= gam * uh;
+        ymom_siu[k] -= gam * vh;
     }
 }
 
@@ -3992,6 +4129,10 @@ void core_flux_apply_and_update(struct domain *D, double timestep,
     double * restrict bed_cv = D->bed_centroid_values;
     double * restrict height_cv = D->height_centroid_values;
     double * restrict friction_cv = D->friction_centroid_values;
+    const int voellmy = (D->voellmy_mode > 0);
+    const double * restrict vmu_cv  = D->voellmy_mu_centroid_values;
+    const double * restrict vxi_cv  = D->voellmy_xi_centroid_values;
+    const double * restrict vcos_cv = D->voellmy_cos_centroid_values;
 
     double * restrict stage_ev = D->stage_edge_values;
     double * restrict height_ev = D->height_edge_values;
@@ -4065,7 +4206,8 @@ void core_flux_apply_and_update(struct domain *D, double timestep,
                                 eu_stage, eu_xmom, eu_ymom,
                                 stage_cv, xmom_cv, ymom_cv, bed_cv, height_cv,
                                 friction_cv, stage_siu, xmom_siu, ymom_siu,
-                                stage_bk, xmom_bk, ymom_bk);
+                                stage_bk, xmom_bk, ymom_bk,
+                                voellmy, vmu_cv, vxi_cv, vcos_cv);
     }
 }
 
@@ -4535,6 +4677,10 @@ void core_ader_ck_predictor_edge(struct domain *D, double dt) {
     double * restrict height_ev = D->height_edge_values;
     double * restrict friction_cv = D->friction_centroid_values;   // predictor drag
     const int sloped_mannings = (int)D->use_sloped_mannings;
+    const int voellmy = (D->voellmy_mode > 0);                      // predictor drag
+    const double * restrict vmu_cv  = D->voellmy_mu_centroid_values;
+    const double * restrict vxi_cv  = D->voellmy_xi_centroid_values;
+    const double * restrict vcos_cv = D->voellmy_cos_centroid_values;
 
     anuga_geom_t * restrict edge_coords     = D->edge_coordinates;
     anuga_geom_t * restrict centroid_coords = D->centroid_coordinates;
@@ -4622,16 +4768,21 @@ void core_ader_ck_predictor_edge(struct domain *D, double dt) {
         // Shift all three edges by the same centroid delta (slopes preserved)
         for (int i = 0; i < 3; i++) {
             // gamma from the PRE-shift state; see core_ader_friction_factor().
-            double fac = core_ader_friction_factor(g, eta_p, zs_p, eps,
-                                                   seven_thirds,
-                                                   height_ev[k3 + i],
-                                                   xmom_ev[k3 + i],
-                                                   ymom_ev[k3 + i], dt);
+            double fac = core_ader_friction_factor_v(g, eta_p, zs_p, eps,
+                                                     seven_thirds,
+                                                     height_ev[k3 + i],
+                                                     xmom_ev[k3 + i],
+                                                     ymom_ev[k3 + i], dt,
+                                                     voellmy, voellmy ? vxi_cv[k] : 0.0);
+            const double h_pre = height_ev[k3 + i];
 
             stage_ev[k3 + i] += dt * dw_dt;
             double uh_e = xmom_ev[k3 + i] + dt * duh_dt;
             double vh_e = ymom_ev[k3 + i] + dt * dvh_dt;
             height_ev[k3 + i] = fmax(height_ev[k3 + i] + dt * dw_dt, 0.0);
+            if (voellmy)
+                core_coulomb_step(g, vmu_cv[k], vcos_cv[k], h_pre, eps, dt,
+                                  &uh_e, &vh_e);
 
             xmom_ev[k3 + i] = uh_e * fac;
             ymom_ev[k3 + i] = vh_e * fac;

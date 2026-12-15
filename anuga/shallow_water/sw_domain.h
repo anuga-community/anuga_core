@@ -158,6 +158,17 @@ struct domain {
     double* veg_diameter_centroid_values;
     double* veg_height_centroid_values;
 
+    /* Voellmy friction for debris flows and avalanches, alongside Manning.
+     *   voellmy_mode 0 = off, 1 = voellmy
+     * Friction slope S_f = mu cos(theta) + |u|^2 / (xi h): a Coulomb term
+     * (dimensionless mu) and a turbulent drag (xi in m/s^2). The fields are
+     * the centroid values of the voellmy_mu, voellmy_xi and voellmy_cos
+     * quantities (cos of the bed inclination); NULL when off. */
+    anuga_int voellmy_mode;
+    double* voellmy_mu_centroid_values;
+    double* voellmy_xi_centroid_values;
+    double* voellmy_cos_centroid_values;
+
     double* stage_backup_values;
     double* xmom_backup_values;
     double* ymom_backup_values;
