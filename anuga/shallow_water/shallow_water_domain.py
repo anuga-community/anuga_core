@@ -4710,8 +4710,11 @@ A sediment fraction is a tracer -- so it is transported by the machinery of
 
         a Coulomb term with coefficient `mu` and a turbulent drag with
         coefficient `xi` (m/s^2), giving the momentum source
-        -g h S_f u/|u|. It is applied semi-implicitly, like Manning
-        friction: it slows the flow, and can stop it, but never reverses it.
+        -g h S_f u/|u|. The turbulent term is applied semi-implicitly,
+        exactly like Manning friction. The Coulomb term is applied as an
+        exact explicit step on the updated momentum, before the
+        semi-implicit division. Together they slow the flow, and can stop
+        it, but never reverse it.
         theta is the bed inclination, from the elevation plane through each
         triangle's vertices when this is called.
 
@@ -4731,9 +4734,17 @@ A sediment fraction is a tracer -- so it is transported by the machinery of
 
         Notes
         -----
-        Call after the elevation is set: cos(theta) is computed here and
-        stored as the quantity `voellmy_cos`. Depths are vertical, as
-        everywhere in ANUGA; there is no slope correction of gravity.
+        Call after the elevation is set: cos(theta) is computed here, once,
+        and stored as the quantity `voellmy_cos`. It is NOT updated when the
+        elevation changes later -- by a later `set_quantity('elevation')`,
+        or during the run by erosion/deposition or other operators that
+        modify the bed. Call `set_voellmy_friction` again after changing
+        the elevation (with mode 2 on a GPU, only before the first evolve);
+        during a run with a mobile bed, cos(theta) stays at its initial
+        value. Bed-shear and sediment operators compute bed stress from
+        Manning friction only, not from Voellmy friction.
+
+        Depths are vertical, as everywhere in ANUGA; there is no slope correction of gravity.
         Runs in the friction terms of both compute modes, and in the ADER-2
         predictor. On a GPU build the fields are mapped once, so call this
         before the first evolve. On a distributed run call it after
