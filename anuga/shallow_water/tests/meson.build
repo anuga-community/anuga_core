@@ -24,6 +24,7 @@ python_sources = [
 'test_active_set.py',
 'test_compute_mode.py',
 'test_domain_reference_docs.py',
+'test_nvc_header_guard.py',
 'test_water_volume_region.py',
 'test_tracers.py',
 'test_tangential_upwind.py',

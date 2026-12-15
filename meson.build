@@ -120,6 +120,46 @@ if effective_compiler_id == 'nvidia_hpc'
 endif
 
 #========================================================
+# Header guard for nvc (NVHPC)
+#========================================================
+# Meson passes nvc no -MD/-MF, so ninja records no header dependencies and an
+# edited header does not rebuild the objects that include it; stale objects
+# then disagree about struct layouts and crash at run time (issue #563; upstream
+# fix proposed in mesonbuild/meson#16161). fs.read makes each header a
+# reconfigure dependency (fs.hash alone does NOT), and a digest of them goes
+# into every C compile command, so an edited header rebuilds all C objects.
+# List every header under anuga/: test_nvc_header_guard.py checks the list.
+nvc_guarded_headers = [
+  'anuga/file/structure.h',
+  'anuga/shallow_water/gpu/core_kernels.h',
+  'anuga/shallow_water/gpu/gpu_culvert_operator.h',
+  'anuga/shallow_water/gpu/gpu_device_helpers.h',
+  'anuga/shallow_water/gpu/gpu_domain.h',
+  'anuga/shallow_water/gpu/gpu_mpi_stubs.h',
+  'anuga/shallow_water/gpu/gpu_nvtx.h',
+  'anuga/shallow_water/gpu/gpu_omp_macros.h',
+  'anuga/shallow_water/sw_domain.h',
+  'anuga/shallow_water/sw_domain_math.h',
+  'anuga/utilities/anuga_constants.h',
+  'anuga/utilities/anuga_runtime.h',
+  'anuga/utilities/anuga_typedefs.h',
+  'anuga/utilities/quad_tree.h',
+  'anuga/utilities/sparse_csr.h',
+  'anuga/utilities/sparse_dok.h',
+  'anuga/utilities/uthash.h',
+  'anuga/utilities/util_ext.h',
+]
+if cc.get_id() == 'nvidia_hpc' or effective_compiler_id == 'nvidia_hpc'
+  _fs = import('fs')
+  _digest = ''
+  foreach h : nvc_guarded_headers
+    _fs.read(h)                                   # the reconfigure dependency
+    _digest += _fs.hash(h, 'md5').substring(0, 8) # the value, fresh each configure
+  endforeach
+  add_project_arguments('-DANUGA_HEADER_GUARD=' + _digest, language: 'c')
+endif
+
+#========================================================
 # Intel MKL Detection
 #========================================================
 # When using Intel compilers, MKL provides optimised BLAS/LAPACK for numpy/scipy.
