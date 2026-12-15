@@ -106,3 +106,46 @@ def test_shear_layer_is_kept(compute_mode):
     # upwinding keeps most of it.
     assert jump_central < 0.6
     assert jump_upwind > 0.75
+
+
+def _shear_momentum(compute_mode, when):
+    """Run the shear layer for 2 s with the boundaries set before the compute
+    mode, so set_compute_mode('unified') builds the device interface at once.
+    when: 'before' sets tangential upwinding before set_compute_mode, 'after'
+    after it, 'between' between two evolve calls (after 1 s), 'never' not at all.
+    Return the x momentum."""
+    domain = anuga.rectangular_cross_domain(20, 10, 20.0, 10.0)
+    domain.set_store(False)
+    domain.set_quantity('elevation', 0.0)
+    domain.set_quantity('friction', 0.0)
+    domain.set_quantity('stage', 1.0)
+    domain.set_quantity('xmomentum', lambda x, y: num.where(y > 5.0, 1.0, 0.0))
+    br = anuga.Reflective_boundary(domain)
+    bt = anuga.Transmissive_boundary(domain)
+    domain.set_boundary({'left': bt, 'right': bt, 'top': br, 'bottom': br})
+    if when == 'before':
+        domain.set_tangential_upwind(True)
+    domain.set_compute_mode(compute_mode)
+    if when == 'after':
+        domain.set_tangential_upwind(True)
+    for _ in domain.evolve(yieldstep=1.0, finaltime=1.0):
+        pass
+    if when == 'between':
+        domain.set_tangential_upwind(True)
+    for _ in domain.evolve(yieldstep=1.0, finaltime=2.0):
+        pass
+    return domain.quantities['xmomentum'].centroid_values.copy()
+
+
+@pytest.mark.parametrize('compute_mode', ['legacy', 'unified'])
+def test_setting_changed_after_the_c_structure_is_built_takes_effect(compute_mode):
+    # A flux setter used to change only the Python attribute once the C
+    # structure existed: in unified mode from set_compute_mode on (when the
+    # boundaries were already set), in legacy mode from the first flux call.
+    before = _shear_momentum(compute_mode, 'before')
+    after = _shear_momentum(compute_mode, 'after')
+    assert num.allclose(after, before, rtol=0.0, atol=1.0e-12)
+    never = _shear_momentum(compute_mode, 'never')
+    between = _shear_momentum(compute_mode, 'between')
+    assert num.abs(before - never).max() > 1.0e-3
+    assert num.abs(between - never).max() > 1.0e-3

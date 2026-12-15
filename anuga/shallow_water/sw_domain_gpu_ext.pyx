@@ -2653,6 +2653,36 @@ def compute_water_volume_gpu(GPUDomain gpu_dom):
     return gpu_compute_water_volume(&gpu_dom.GD)
 
 
+def refresh_scalar_parameters_gpu(GPUDomain gpu_dom, object domain_object):
+    """Copy the domain's scalar solver settings into the GPU domain again.
+
+    get_domain_pointers copies them once, when the interface is built, and
+    the kernels read them from the struct. A setting changed after that
+    (set_low_froude, set_tangential_upwind, set_CFL, set_beta, ...) changes
+    only the Python attribute, so it is copied again here. Scalars only:
+    no array, no device transfer, nothing whose change needs a rebuild.
+    """
+    cdef domain *D = &gpu_dom.GD.D
+    D.epsilon = domain_object.epsilon
+    D.H0 = domain_object.H0
+    D.g = domain_object.g
+    D.minimum_allowed_height = domain_object.minimum_allowed_height
+    D.maximum_allowed_speed = domain_object.maximum_allowed_speed
+    D.evolve_max_timestep = domain_object.evolve_max_timestep
+    gpu_dom.GD.CFL = domain_object.CFL
+    gpu_dom.GD.evolve_max_timestep = domain_object.evolve_max_timestep
+    fft = getattr(domain_object, 'fixed_flux_timestep', None)
+    gpu_dom.GD.fixed_flux_timestep = fft if fft is not None else -1.0
+    D.low_froude = domain_object.low_froude
+    D.extrapolate_velocity_second_order = domain_object.extrapolate_velocity_second_order
+    D.beta_w = domain_object.beta_w
+    D.beta_w_dry = domain_object.beta_w_dry
+    D.beta_uh = domain_object.beta_uh
+    D.beta_uh_dry = domain_object.beta_uh_dry
+    D.beta_vh = domain_object.beta_vh
+    D.beta_vh_dry = domain_object.beta_vh_dry
+
+
 def set_use_active_set_gpu(GPUDomain gpu_dom, int flag):
     """Push the active-set flag into an already-initialized GPU domain."""
     gpu_dom.GD.use_active_set = flag

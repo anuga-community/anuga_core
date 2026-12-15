@@ -3530,6 +3530,27 @@ A sediment fraction is a tracer -- so it is transported by the machinery of
         from .sw_domain_openmp_ext import update_Domain_C_struct
         update_Domain_C_struct(self)
 
+    def _refresh_solver_parameters(self):
+        """Bring the C structures up to date with the scalar solver settings.
+
+        Both compute modes copy settings such as low_froude, the betas and the
+        CFL number into a C structure once: legacy at the first flux call, the
+        unified mode when its interface is built, which set_compute_mode does
+        at once if the boundaries are set. A setter called after that changed
+        only the Python attribute, and the run went on with the old value.
+        Called at the start of every evolve and by the flux setters.
+        """
+
+        mode = getattr(self, 'multiprocessor_mode', None)
+        if mode == MULTIPROCESSOR_GPU:
+            gi = getattr(self, 'gpu_interface', None)
+            if gi is not None and getattr(gi, 'gpu_dom', None) is not None \
+                    and hasattr(gi, 'refresh_scalar_parameters'):
+                gi.refresh_scalar_parameters()
+        elif getattr(self, '_Domain_C_struct', None) is not None \
+                and mode == MULTIPROCESSOR_OPENMP:
+            self.update_domain_c_struct()
+
     def _ensure_work_arrays(self):
         """Allocate the work arrays actually needed by the C extension.
 
@@ -4909,6 +4930,7 @@ A sediment fraction is a tracer -- so it is transported by the machinery of
             f'low_froude must be 0, 1 or 2, optionally | {LOW_FROUDE_TANGENTIAL_UPWIND}; got {low_froude}'
 
         self.low_froude = low_froude
+        self._refresh_solver_parameters()
 
     def set_tangential_upwind(self, flag: bool = True) -> None:
         """Upwind the edge-tangential momentum with the mass flux.
@@ -4931,6 +4953,7 @@ A sediment fraction is a tracer -- so it is transported by the machinery of
             self.low_froude = self.low_froude | LOW_FROUDE_TANGENTIAL_UPWIND
         else:
             self.low_froude = self.low_froude & ~LOW_FROUDE_TANGENTIAL_UPWIND
+        self._refresh_solver_parameters()
 
     def get_tangential_upwind(self) -> bool:
         """Return True if tangential momentum upwinding is on (see set_tangential_upwind)."""
@@ -6563,6 +6586,10 @@ A sediment fraction is a tracer -- so it is transported by the machinery of
         # happen before distribute_to_vertices_and_edges(), which uses the
         # interface in mode 2.
         self._ensure_gpu_interface()
+
+        # Settings changed since a C structure was built (set_low_froude after
+        # set_compute_mode, or between two evolve calls) take effect here.
+        self._refresh_solver_parameters()
 
         # Initial update of vertex and edge values before any STORAGE
         # and or visualisation.
