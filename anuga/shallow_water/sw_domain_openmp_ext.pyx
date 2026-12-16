@@ -93,6 +93,10 @@ cdef extern from "sw_domain_openmp.c" nogil:
 		double* veg_density_centroid_values
 		double* veg_diameter_centroid_values
 		double* veg_height_centroid_values
+		anuga_int voellmy_mode
+		double* voellmy_mu_centroid_values
+		double* voellmy_xi_centroid_values
+		double* voellmy_cos_centroid_values
 		anuga_int sediment_friction_mode
 		double sediment_manning_ll
 		anuga_int sediment_wilson_bed
@@ -217,6 +221,7 @@ cdef extern from "sw_domain_openmp.c" nogil:
 	void _openmp_manning_friction_flat_semi_implicit(domain *D)
 	void _openmp_manning_friction_sloped_semi_implicit(domain *D)
 	void _openmp_vegetation_friction_semi_implicit(domain *D)
+	void _openmp_voellmy_friction_semi_implicit(domain *D)
 	void _openmp_manning_friction_sloped_semi_implicit_edge_based(domain *D)
 	anuga_int _openmp_saxpy_conserved_quantities(domain *D, double a, double b, double c)
 	anuga_int _openmp_backup_conserved_quantities(domain *D)
@@ -322,6 +327,18 @@ cdef inline get_python_domain_parameters(domain *D, object domain_py_object):
 		D.veg_density_centroid_values = NULL
 		D.veg_diameter_centroid_values = NULL
 		D.veg_height_centroid_values = NULL
+	D.voellmy_mode = getattr(domain_py_object, 'voellmy_mode', 0)
+	if D.voellmy_mode > 0:
+		veg1 = domain_py_object.quantities['voellmy_mu'].centroid_values
+		D.voellmy_mu_centroid_values = &veg1[0]
+		veg1 = domain_py_object.quantities['voellmy_xi'].centroid_values
+		D.voellmy_xi_centroid_values = &veg1[0]
+		veg1 = domain_py_object.quantities['voellmy_cos'].centroid_values
+		D.voellmy_cos_centroid_values = &veg1[0]
+	else:
+		D.voellmy_mu_centroid_values = NULL
+		D.voellmy_xi_centroid_values = NULL
+		D.voellmy_cos_centroid_values = NULL
 	D.sediment_friction_mode = getattr(domain_py_object, 'sediment_friction_mode', 0)
 	D.sediment_manning_ll = getattr(domain_py_object, 'sediment_manning_ll', 0.065)
 	D.sediment_wilson_bed = getattr(domain_py_object, 'sediment_wilson_bed', 0)
@@ -1514,6 +1531,13 @@ def vegetation_friction_semi_implicit(object domain_py_object, update_domain_c_s
 
 	with nogil:
 		_openmp_vegetation_friction_semi_implicit(D)
+
+def voellmy_friction_semi_implicit(object domain_py_object, update_domain_c_struct=False):
+	"""Voellmy friction into the semi-implicit update; no-op when off."""
+	cdef domain* D = get_domain_c_struct_ptr(domain_py_object, update_domain_c_struct=update_domain_c_struct)
+
+	with nogil:
+		_openmp_voellmy_friction_semi_implicit(D)
 
 def manning_friction_sloped_semi_implicit(object domain_py_object, update_domain_c_struct=False):
 	

@@ -1569,15 +1569,10 @@ def compare(A, B, ids=None):
                     identical = False; break
 
     elif isinstance(A, dict):
-        if len(A) != len(B):
-            identical = False
-        else:
-            # Dictionaries are now ordered as of Python 3.7
-            # Make dictionary ordering unique
-            #a = list(A.items()); a.sort()
-            #b = list(B.items()); b.sort()
-
-            identical = compare(A, B, ids)
+        # Same keys, in any order, and equal values key by key (no
+        # sorting, so keys of mixed types are fine)
+        identical = A.keys() == B.keys() and \
+            all(compare(A[k], B[k], ids) for k in A)
 
     elif isinstance(A, num.ndarray):
         # Use element by element comparison

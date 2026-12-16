@@ -179,6 +179,10 @@ cdef extern from "gpu_domain.h" nogil:
         double* veg_density_centroid_values
         double* veg_diameter_centroid_values
         double* veg_height_centroid_values
+        int64_t voellmy_mode
+        double* voellmy_mu_centroid_values
+        double* voellmy_xi_centroid_values
+        double* voellmy_cos_centroid_values
         int64_t sediment_friction_mode
         double sediment_manning_ll
         int64_t sediment_wilson_bed
@@ -422,6 +426,8 @@ cdef extern from "gpu_domain.h" nogil:
                                          const double *c_in, const int *carry, int ns)
     double gpu_rate_operator_apply(gpu_domain *GD, int op_id,
                                    double rate, double factor, double timestep)
+    int gpu_rate_batch_set(gpu_domain *GD, int nent, const int *idx, const int *slot)
+    int gpu_rate_batch_apply(gpu_domain *GD, int e0, int e1, int nops, const double *lr)
     double gpu_rate_operator_apply_array(gpu_domain *GD, int op_id,
                                          double *rate_array, int rate_array_size,
                                          int use_indices_into_rate,
@@ -1020,6 +1026,18 @@ cdef void get_domain_pointers(gpu_domain *GD, object domain_object):
         D.veg_density_centroid_values = NULL
         D.veg_diameter_centroid_values = NULL
         D.veg_height_centroid_values = NULL
+    D.voellmy_mode = getattr(domain_object, 'voellmy_mode', 0)
+    if D.voellmy_mode > 0:
+        veg1 = domain_object.quantities['voellmy_mu'].centroid_values
+        D.voellmy_mu_centroid_values = &veg1[0]
+        veg1 = domain_object.quantities['voellmy_xi'].centroid_values
+        D.voellmy_xi_centroid_values = &veg1[0]
+        veg1 = domain_object.quantities['voellmy_cos'].centroid_values
+        D.voellmy_cos_centroid_values = &veg1[0]
+    else:
+        D.voellmy_mu_centroid_values = NULL
+        D.voellmy_xi_centroid_values = NULL
+        D.voellmy_cos_centroid_values = NULL
     D.sediment_friction_mode = getattr(domain_object, 'sediment_friction_mode', 0)
     D.sediment_manning_ll = getattr(domain_object, 'sediment_manning_ll', 0.065)
     D.sediment_wilson_bed = getattr(domain_object, 'sediment_wilson_bed', 0)
@@ -2656,6 +2674,36 @@ def compute_water_volume_gpu(GPUDomain gpu_dom):
     return gpu_compute_water_volume(&gpu_dom.GD)
 
 
+def refresh_scalar_parameters_gpu(GPUDomain gpu_dom, object domain_object):
+    """Copy the domain's scalar solver settings into the GPU domain again.
+
+    get_domain_pointers copies them once, when the interface is built, and
+    the kernels read them from the struct. A setting changed after that
+    (set_low_froude, set_tangential_upwind, set_CFL, set_beta, ...) changes
+    only the Python attribute, so it is copied again here. Scalars only:
+    no array, no device transfer, nothing whose change needs a rebuild.
+    """
+    cdef domain *D = &gpu_dom.GD.D
+    D.epsilon = domain_object.epsilon
+    D.H0 = domain_object.H0
+    D.g = domain_object.g
+    D.minimum_allowed_height = domain_object.minimum_allowed_height
+    D.maximum_allowed_speed = domain_object.maximum_allowed_speed
+    D.evolve_max_timestep = domain_object.evolve_max_timestep
+    gpu_dom.GD.CFL = domain_object.CFL
+    gpu_dom.GD.evolve_max_timestep = domain_object.evolve_max_timestep
+    fft = getattr(domain_object, 'fixed_flux_timestep', None)
+    gpu_dom.GD.fixed_flux_timestep = fft if fft is not None else -1.0
+    D.low_froude = domain_object.low_froude
+    D.extrapolate_velocity_second_order = domain_object.extrapolate_velocity_second_order
+    D.beta_w = domain_object.beta_w
+    D.beta_w_dry = domain_object.beta_w_dry
+    D.beta_uh = domain_object.beta_uh
+    D.beta_uh_dry = domain_object.beta_uh_dry
+    D.beta_vh = domain_object.beta_vh
+    D.beta_vh_dry = domain_object.beta_vh_dry
+
+
 def set_use_active_set_gpu(GPUDomain gpu_dom, int flag, int every=1):
     """Push the active-set flag (and rebuild period K) into an already-initialized GPU domain."""
     gpu_dom.GD.use_active_set = flag
@@ -2771,6 +2819,33 @@ def rate_operator_tracers_apply_gpu(GPUDomain gpu_dom, int op_id, object c_in, o
     if ns == 0:
         return
     gpu_rate_operator_tracers_apply(&gpu_dom.GD, op_id, &c_np[0], &k_np[0], ns)
+
+
+def rate_batch_set_gpu(GPUDomain gpu_dom, np.ndarray[int, ndim=1, mode="c"] idx not None,
+                       np.ndarray[int, ndim=1, mode="c"] slot not None):
+    """Store and map a rate-operator batch: idx the operators' triangles,
+    concatenated, slot the operator of each entry (copied; replaces any earlier
+    batch; empty arrays clear it). See gpu_rate_batch_apply in gpu_domain.h."""
+    if idx.shape[0] != slot.shape[0]:
+        raise ValueError("idx and slot differ in length")
+    cdef int n = <int> idx.shape[0]
+    cdef int err
+    if n == 0:
+        err = gpu_rate_batch_set(&gpu_dom.GD, 0, NULL, NULL)
+    else:
+        err = gpu_rate_batch_set(&gpu_dom.GD, n, &idx[0], &slot[0])
+    if err != 0:
+        raise MemoryError("could not set the rate operator batch")
+
+
+def rate_batch_apply_gpu(GPUDomain gpu_dom, int e0, int e1,
+                         np.ndarray[double, ndim=1, mode="c"] lr not None):
+    """Add lr[slot[e]] to the stage of triangle idx[e] for batch entries
+    e0 <= e < e1, in one kernel (a NaN in lr skips its operator)."""
+    if lr.shape[0] == 0 or e1 <= e0:
+        return
+    if gpu_rate_batch_apply(&gpu_dom.GD, e0, e1, <int> lr.shape[0], &lr[0]) != 0:
+        raise IndexError("rate batch range outside the batch")
 
 
 def apply_rate_operator_gpu(GPUDomain gpu_dom, int op_id,

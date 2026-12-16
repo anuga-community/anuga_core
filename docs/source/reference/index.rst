@@ -73,6 +73,7 @@ Domain creation functions and the domain methods used throughout this guide:
    size_field_from_regions
    size_field_from_dem
    drainage_area_from_dem
+   suggest_dem_refinement
    remove_mesh_pits
    clean_breaklines
    Size_field

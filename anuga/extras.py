@@ -337,7 +337,7 @@ def create_domain_from_dem(dem,
         elevation.
     **kwargs :
         Passed on to :func:`anuga.create_pmesh_from_dem` (``grade``,
-        ``band``, ``size_field``, ``breaklines``, ``hole_tags``,
+        ``band``, ``gaps``, ``size_field``, ``breaklines``, ``hole_tags``,
         ``minimum_triangle_angle``, ``poly_geo_reference``, ...).
 
     Returns

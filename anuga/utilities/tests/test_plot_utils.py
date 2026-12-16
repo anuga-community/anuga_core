@@ -465,6 +465,75 @@ class Test_plot_utils(unittest.TestCase):
         # Delete tif made with Make_Geotif
         os.remove('PointData_TestData.tif')
 
+    @pytest.mark.skipif('rasterio' not in sys.modules,
+                    reason="requires rasterio")
+    def test_Make_Geotif_uses_stored_maxima(self):
+        # With myTimeStep='max', Make_Geotif should grid the running maxima
+        # (max_stage_c, max_depth_c) when the sww file has them, so that the
+        # rasters show the peak over every timestep rather than over the
+        # stored frames, and max depth = max stage - elevation pixel by pixel.
+        import tempfile
+        import rasterio
+        from anuga.file.netcdf import NetCDFFile
+
+        cwd = os.getcwd()
+        with tempfile.TemporaryDirectory() as tmp:
+            os.chdir(tmp)
+            try:
+                domain = anuga.rectangular_cross_domain(
+                    20, 10, len1=200., len2=100., origin=(307000., 6193000.))
+                domain.set_name('geotif_max')
+                domain.set_quantity('elevation',
+                                    lambda x, y: -x/100. + 0.3*np.sin(y/10.))
+                domain.set_quantity('friction', 0.03)
+                domain.set_quantity('stage', expression='elevation')
+                Br = anuga.Reflective_boundary(domain)
+                Bd = anuga.Dirichlet_boundary([0.5, 0., 0.])
+                domain.set_boundary({'left': Bd, 'right': Br,
+                                     'top': Br, 'bottom': Br})
+                domain.set_collect_max_quantities()
+                # Long yieldstep so the stored frames miss the peak
+                for _ in domain.evolve(yieldstep=50., finaltime=300.):
+                    pass
+
+                fid = NetCDFFile('geotif_max.sww')
+                stage_frames = np.array(fid.variables['stage_c'][:])
+                max_stage_c = np.array(fid.variables['max_stage_c'][:])
+                fid.close()
+                # The test only means something if the frames miss the peak
+                assert (max_stage_c - stage_frames.max(axis=0)).max() > 0.01
+
+                def read(name):
+                    with rasterio.open(os.path.join('TIFS', name)) as r:
+                        return r.read(1).astype(float)
+
+                kw = dict(myTimeStep='max', CellSize=5.0, EPSG_CODE=32756,
+                          k_nearest_neighbours=1, output_dir='TIFS')
+                util.Make_Geotif('geotif_max.sww',
+                                 output_quantities=['stage', 'depth',
+                                                    'elevation'], **kw)
+                stage = read('geotif_max_stage_max.tif')
+                depth = read('geotif_max_depth_max.tif')
+                elev = read('geotif_max_elevation_max.tif')
+
+                # Stored running maxima are used ...
+                assert np.isclose(stage.max(), max_stage_c.max())
+                # ... and depth, stage and elevation are consistent
+                # (float32 storage in the sww file)
+                assert np.allclose(stage - elev, depth, atol=1.0e-3)
+
+                # Opting out gives the max over the stored frames
+                util.Make_Geotif('geotif_max.sww',
+                                 output_quantities=['stage'],
+                                 use_max_quantities=False, **kw)
+                frame_stage = read('geotif_max_stage_max.tif')
+                assert np.isclose(frame_stage.max(),
+                                  stage_frames.max(axis=0).max())
+                assert np.all(stage >= frame_stage - 1.0e-5)
+                assert (stage - frame_stage).max() > 0.01
+            finally:
+                os.chdir(cwd)
+
     def test_triangle_containing_point(self):
 
         import matplotlib.tri as tri

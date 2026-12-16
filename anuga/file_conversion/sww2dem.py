@@ -31,6 +31,13 @@ quantity_formula = {'momentum':'(xmomentum**2 + ymomentum**2)**0.5',
 # Default block size for sww2dem()
 DEFAULT_BLOCK_SIZE = 10000
 
+# sww2dem quantity -> running-maximum variable written to the sww file by
+# Collect_max_quantities_operator (domain.set_collect_max_quantities()).
+_MAX_CENTROID_QUANTITIES = {'stage': 'max_stage_c',
+                            'depth': 'max_depth_c',
+                            'speed': 'max_speed_c',
+                            'momentum': 'max_uh_c'}
+
 def sww2dem(name_in, name_out,
             quantity=None, # defaults to elevation
             reduction=None,
@@ -44,7 +51,9 @@ def sww2dem(name_in, name_out,
             verbose=False,
             origin=None,
             datum='WGS84',
-            block_size=None):
+            block_size=None,
+            location='vertices',
+            use_max_quantities=True):
     """Read SWW file and convert to Digitial Elevation model format
     (.asc or .ers)
 
@@ -84,6 +93,24 @@ def sww2dem(name_in, name_out,
     function is used to reduce the quantity over all time-steps. If reduction is not given,
     reduction is set to "max" by default.
 
+    location selects which values are gridded:
+
+    'vertices' (default) interpolates linearly within each triangle from the
+    vertex values stored in the sww file. Those are averaged over the
+    triangles sharing each vertex, so peaks are smoothed, and a reduction such
+    as max is taken over the stored frames (yield steps) only.
+
+    'centroids' gives each grid cell the value of the triangle containing it,
+    from the centroid quantities (stage_c, elevation_c, ...) that the solver
+    computes. The grid is piecewise constant on the mesh, and stage, depth and
+    elevation grids are exactly consistent: depth = stage - elevation cell by
+    cell. With reduction=max and use_max_quantities=True, the running maxima
+    max_stage_c, max_depth_c, max_speed_c and max_uh_c are used for 'stage',
+    'depth', 'speed' and 'momentum' when the file has them (i.e. when the run
+    called domain.set_collect_max_quantities()). These are maxima over every
+    internal timestep, not just the stored frames. Other quantities and older
+    files use the max over the stored frames of the centroid values.
+
     datum
 
     format can be either 'asc' or 'ers'
@@ -114,6 +141,11 @@ def sww2dem(name_in, name_out,
 
     if quantity is None:
         quantity = 'elevation'
+
+    if location not in ('vertices', 'centroids'):
+        raise ValueError("location must be 'vertices' or 'centroids', got %r"
+                         % (location,))
+    quantity_name = quantity
 
     if reduction is None:
         reduction = max
@@ -216,62 +248,68 @@ def sww2dem(name_in, name_out,
             if verbose: log.info('    %s in [%f, %f]'
                                      % (name, min(q), max(q)))
 
-    # Get the variables in the supplied expression.
-    # This may throw a SyntaxError exception.
-    var_list = get_vars_in_expression(quantity)
+    if location == 'centroids':
+        result, x, y, volumes = _triangle_values(
+            fid, quantity_name, quantity, reduction, x, y, volumes,
+            use_max_quantities, block_size, verbose)
+        number_of_points = len(x)
+    else:
+        # Get the variables in the supplied expression.
+        # This may throw a SyntaxError exception.
+        var_list = get_vars_in_expression(quantity)
 
-    # Check that we have the required variables in the SWW file.
-    missing_vars = []
-    for name in var_list:
-        try:
-            _ = fid.variables[name]
-        except KeyError:
-            missing_vars.append(name)
-    if missing_vars:
-        msg = ("In expression '%s', variables %s are not in the SWW file '%s'"
-               % (quantity, str(missing_vars), name_in))
-        raise(Exception, msg)
-
-    # Create result array and start filling, block by block.
-
-
-    result = num.zeros(number_of_points, float)
-
-    if verbose:
-        msg = 'Slicing sww file, num points: ' + str(number_of_points)
-        msg += ', block size: ' + str(block_size)
-        log.info(msg)
-
-    for start_slice in range(0, number_of_points, block_size):
-        # Limit slice size to array end if at last block
-        end_slice = min(start_slice + block_size, number_of_points)
-
-        # Get slices of all required variables
-        q_dict = {}
+        # Check that we have the required variables in the SWW file.
+        missing_vars = []
         for name in var_list:
-            # check if variable has time axis
-            if len(fid.variables[name].shape) == 2:
-                q_dict[name] = fid.variables[name][:,start_slice:end_slice]
-            else:       # no time axis
-                q_dict[name] = fid.variables[name][start_slice:end_slice]
+            try:
+                _ = fid.variables[name]
+            except KeyError:
+                missing_vars.append(name)
+        if missing_vars:
+            msg = ("In expression '%s', variables %s are not in the SWW file '%s'"
+                   % (quantity, str(missing_vars), name_in))
+            raise(Exception, msg)
 
-        # Evaluate expression with quantities found in SWW file
-        res = apply_expression_to_dictionary(quantity, q_dict)
+        # Create result array and start filling, block by block.
 
-        if len(res.shape) == 2:
-            new_res = num.zeros(res.shape[1], float)
-            for k in range(res.shape[1]):
-                if type(reduction) is not types.BuiltinFunctionType:
-                    new_res[k] = res[reduction,k]
-                else:
-                    new_res[k] = reduction(res[:,k])
-            res = new_res
 
-        result[start_slice:end_slice] = res
+        result = num.zeros(number_of_points, float)
 
-    # Post condition: Now q has dimension: number_of_points
-    assert len(result.shape) == 1
-    assert result.shape[0] == number_of_points
+        if verbose:
+            msg = 'Slicing sww file, num points: ' + str(number_of_points)
+            msg += ', block size: ' + str(block_size)
+            log.info(msg)
+
+        for start_slice in range(0, number_of_points, block_size):
+            # Limit slice size to array end if at last block
+            end_slice = min(start_slice + block_size, number_of_points)
+
+            # Get slices of all required variables
+            q_dict = {}
+            for name in var_list:
+                # check if variable has time axis
+                if len(fid.variables[name].shape) == 2:
+                    q_dict[name] = fid.variables[name][:,start_slice:end_slice]
+                else:       # no time axis
+                    q_dict[name] = fid.variables[name][start_slice:end_slice]
+
+            # Evaluate expression with quantities found in SWW file
+            res = apply_expression_to_dictionary(quantity, q_dict)
+
+            if len(res.shape) == 2:
+                new_res = num.zeros(res.shape[1], float)
+                for k in range(res.shape[1]):
+                    if type(reduction) is not types.BuiltinFunctionType:
+                        new_res[k] = res[reduction,k]
+                    else:
+                        new_res[k] = reduction(res[:,k])
+                res = new_res
+
+            result[start_slice:end_slice] = res
+
+        # Post condition: Now q has dimension: number_of_points
+        assert len(result.shape) == 1
+        assert result.shape[0] == number_of_points
 
     if verbose:
         log.info('Processed values for %s are in [%f, %f]'
@@ -498,7 +536,9 @@ def sww2dem_batch(basename_in, extra_name_out=None,
                 verbose=False,
                 origin=None,
                 datum='WGS84',
-                format='ers'):
+                format='ers',
+                location='vertices',
+                use_max_quantities=True):
     """Wrapper for sww2dem.
     See sww2dem to find out what most of the parameters do. Note that since this
     is a batch command, the normal filename naming conventions do not apply.
@@ -558,8 +598,84 @@ def sww2dem_batch(basename_in, extra_name_out=None,
                                northing_max,
                                verbose,
                                origin,
-                               datum)
+                               datum,
+                               location=location,
+                               use_max_quantities=use_max_quantities)
 
             files_out.append(file_out)
     return files_out
 
+
+def _triangle_values(fid, quantity_name, expression, reduction, x, y, volumes,
+                     use_max_quantities, block_size, verbose):
+    """Per-triangle values of expression, laid out for the vertex gridder.
+
+    Returns (values, x, y, volumes) in which every triangle has its own copy
+    of its three corners, all carrying the triangle's value, so the linear
+    interpolation in calc_grid_values returns that value everywhere inside
+    the triangle.
+    """
+    import types
+    from anuga.abstract_2d_finite_volumes.util import \
+         apply_expression_to_dictionary
+
+    number_of_triangles = volumes.shape[0]
+    values = None
+
+    if reduction is max and use_max_quantities:
+        varname = _MAX_CENTROID_QUANTITIES.get(quantity_name)
+        if varname is not None and varname in fid.variables:
+            stored = num.array(fid.variables[varname][:], float)
+            if stored.ndim == 2:
+                # Stored per frame: the last frame holds the running maximum
+                stored = stored[-1, :]
+            if stored.shape == (number_of_triangles,):
+                values = stored
+                if quantity_name == 'depth':
+                    values = num.maximum(values, 0.0)
+                if verbose:
+                    log.info('Using stored running maximum %s' % varname)
+
+    if values is None:
+        var_list = get_vars_in_expression(expression)
+        missing = [name for name in var_list
+                   if name + '_c' not in fid.variables]
+        if missing:
+            raise Exception("In expression '%s', centroid variables %s are not "
+                            "in the SWW file" % (expression,
+                            [name + '_c' for name in missing]))
+
+        by_frame = isinstance(reduction, types.BuiltinFunctionType)
+        values = num.zeros(number_of_triangles, float)
+        for start in range(0, number_of_triangles, block_size):
+            end = min(start + block_size, number_of_triangles)
+            q_dict = {}
+            for name in var_list:
+                var = fid.variables[name + '_c']
+                if len(var.shape) == 2:
+                    if by_frame:
+                        q_dict[name] = num.array(var[:, start:end], float)
+                    else:
+                        q_dict[name] = num.array(var[reduction, start:end], float)
+                else:
+                    q_dict[name] = num.array(var[start:end], float)
+
+            res = num.asarray(
+                apply_expression_to_dictionary(expression, q_dict), float)
+            if res.ndim == 2:
+                if reduction is max:
+                    res = res.max(axis=0)
+                elif reduction is min:
+                    res = res.min(axis=0)
+                else:
+                    res = num.array([reduction(res[:, k])
+                                     for k in range(res.shape[1])])
+            values[start:end] = res
+
+    tri_x = num.ascontiguousarray(x[volumes].reshape(-1))
+    tri_y = num.ascontiguousarray(y[volumes].reshape(-1))
+    tri_volumes = num.arange(3*number_of_triangles,
+                             dtype=volumes.dtype).reshape(number_of_triangles, 3)
+    tri_values = num.repeat(values, 3)
+
+    return tri_values, tri_x, tri_y, tri_volumes

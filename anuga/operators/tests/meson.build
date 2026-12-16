@@ -8,6 +8,7 @@ python_sources = [
 'test_friction_operators.py',
 'test_mannings_operator.py',
 'test_kinematic_viscosity_operator.py',
+'test_gpu_rate_batch.py',
 'test_rate_operators.py',
 'test_rate_tracers.py',
 'test_sanddune_erosion_operator.py',

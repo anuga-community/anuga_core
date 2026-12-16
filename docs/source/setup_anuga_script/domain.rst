@@ -293,6 +293,45 @@ plot it, with its ``drainage_area``), :func:`create_pmesh_from_dem` for the
 mesh without a domain, and :func:`drainage_area_from_dem` to look at the
 routing.
 
+**Choosing the classes.** :func:`suggest_dem_refinement` works out a
+starting set of ``streams`` and ``floodplain`` classes from the DEM, to
+inspect and adjust:
+
+.. code-block:: python
+
+   s = anuga.suggest_dem_refinement('topography.asc',
+                                    maximum_triangle_area = 50.0,
+                                    target_triangles = 30000,
+                                    verbose = True)
+   domain = anuga.create_domain_from_dem('topography.asc',
+                               maximum_triangle_area = s['maximum_triangle_area'],
+                               streams = s['streams'],
+                               floodplain = s['floodplain'],
+                               gaps = s['gaps'])
+
+The stream classes are drainage thresholds ten times apart, from a tenth of
+the largest drainage area (the main stem) down to a channel start, by default
+the larger of 1000 DEM cells and 3 × 10\ :sup:`-3` of the largest drainage
+area; the smallest class starts there unless a tenfold step lands within a
+factor of two of it.
+The largest streams, where the water is deepest, get the smallest triangles,
+by default an edge of two DEM cells, and each smaller class an edge
+``stream_ratio`` (1.5) times longer. The floodplain class refines ground up
+to ``flood_depth`` (1 m by default) above the largest streams, at the next
+class's size. How far a flood spreads depends on the flood, which the
+DEM cannot tell, so set ``flood_depth`` for the event, or ``None`` to leave
+the floodplain out. ``s['report']`` gives the length of stream and area of
+floodplain in each class, the smallest edge, which sets the time step, and an
+estimate of the number of triangles, from the size field alone. With
+``target_triangles`` a smaller budget coarsens the stream classes together,
+keeping the background at ``maximum_triangle_area`` until the streams reach
+it, and a larger budget refines the background; pass on the returned
+``maximum_triangle_area`` as well. A budget it cannot meet is warned of. Give
+``bounding_polygon`` and ``interior_holes`` to both calls. With holes, each
+gap between them, or between a hole and the domain's edge, is made about
+``gaps`` (3) triangle edges across, so that water can pass between closely
+spaced buildings or pits; pass ``gaps=s['gaps']`` on as well.
+
 On the Merewether case (:doc:`../examples/notebook_create_domain_from_dem`)
 this meshes the town with a quarter of the triangles of a uniform 1 m² mesh
 and twice the timestep, and the flood levels at the observation points agree

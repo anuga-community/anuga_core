@@ -490,6 +490,11 @@ def set_omp_num_threads(omp_num_threads: int | None = None, verbose: bool = True
 # reproduced with; 0 falls back to the reference height a.
 TWO_LAYER_FRACTION = 0.2
 
+def _gpu_rate_batch_enabled():
+    import os
+    return os.environ.get('ANUGA_GPU_RATE_BATCH', '1') != '0'
+
+
 class Domain(Generic_Domain):
     """Object which encapulates the shallow water model
 
@@ -895,6 +900,9 @@ class Domain(Generic_Domain):
         self.vegetation_Cd = 1.68
         self.vegetation_bed_chezy = 65.0
         self.sediment_vegetation_shear = 1       # bed share; see set_vegetation_drag
+
+        # Voellmy friction (debris flows), off until set_voellmy_friction()
+        self.voellmy_mode = 0
 
 
         #-------------------------------
@@ -3525,6 +3533,27 @@ A sediment fraction is a tracer -- so it is transported by the machinery of
         from .sw_domain_openmp_ext import update_Domain_C_struct
         update_Domain_C_struct(self)
 
+    def _refresh_solver_parameters(self):
+        """Bring the C structures up to date with the scalar solver settings.
+
+        Both compute modes copy settings such as low_froude, the betas and the
+        CFL number into a C structure once: legacy at the first flux call, the
+        unified mode when its interface is built, which set_compute_mode does
+        at once if the boundaries are set. A setter called after that changed
+        only the Python attribute, and the run went on with the old value.
+        Called at the start of every evolve and by the flux setters.
+        """
+
+        mode = getattr(self, 'multiprocessor_mode', None)
+        if mode == MULTIPROCESSOR_GPU:
+            gi = getattr(self, 'gpu_interface', None)
+            if gi is not None and getattr(gi, 'gpu_dom', None) is not None \
+                    and hasattr(gi, 'refresh_scalar_parameters'):
+                gi.refresh_scalar_parameters()
+        elif getattr(self, '_Domain_C_struct', None) is not None \
+                and mode == MULTIPROCESSOR_OPENMP:
+            self.update_domain_c_struct()
+
     def _ensure_work_arrays(self):
         """Allocate the work arrays actually needed by the C extension.
 
@@ -4696,6 +4725,94 @@ A sediment fraction is a tracer -- so it is transported by the machinery of
         if hasattr(self, '_gpu_boundary_info_initialized'):
             del self._gpu_boundary_info_initialized
 
+    VOELLMY_FORMULATIONS = {'off': 0, 'voellmy': 1}
+
+    def set_voellmy_friction(self, mu=None, xi=None, formulation='voellmy'):
+        """Add Voellmy friction, for debris flows and avalanches.
+
+        The friction slope is
+
+            S_f = mu cos(theta) + |u|^2 / (xi h)
+
+        a Coulomb term with coefficient `mu` and a turbulent drag with
+        coefficient `xi` (m/s^2), giving the momentum source
+        -g h S_f u/|u|. The turbulent term is applied semi-implicitly,
+        exactly like Manning friction. The Coulomb term is applied as an
+        exact explicit step on the updated momentum, before the
+        semi-implicit division. Together they slow the flow, and can stop
+        it, but never reverse it.
+        theta is the bed inclination, from the elevation plane through each
+        triangle's vertices when this is called.
+
+        Manning friction still applies on top, so set the `friction`
+        quantity to 0 where the flow is Voellmy only.
+
+        Parameters
+        ----------
+        mu, xi : float, array or callable
+            Coulomb coefficient (dimensionless, typically 0.05-0.4) and
+            turbulence coefficient (m/s^2, typically 100-2000), given as
+            `set_quantity` accepts them: a constant, one value per cell
+            centroid, or a function of x and y. They become the quantities
+            `voellmy_mu` and `voellmy_xi`; 0 switches a term off in a cell.
+        formulation : str
+            `'voellmy'` or `'off'`.
+
+        Notes
+        -----
+        Call after the elevation is set: cos(theta) is computed here, once,
+        and stored as the quantity `voellmy_cos`. It is NOT updated when the
+        elevation changes later -- by a later `set_quantity('elevation')`,
+        or during the run by erosion/deposition or other operators that
+        modify the bed. Call `set_voellmy_friction` again after changing
+        the elevation (with mode 2 on a GPU, only before the first evolve);
+        during a run with a mobile bed, cos(theta) stays at its initial
+        value. Bed-shear and sediment operators compute bed stress from
+        Manning friction only, not from Voellmy friction.
+
+        Depths are vertical, as everywhere in ANUGA; there is no slope correction of gravity.
+        Runs in the friction terms of both compute modes, and in the ADER-2
+        predictor. On a GPU build the fields are mapped once, so call this
+        before the first evolve. On a distributed run call it after
+        `distribute()`, on every rank.
+        """
+        if formulation not in self.VOELLMY_FORMULATIONS:
+            raise ValueError('unknown Voellmy formulation %r; expected one of %r'
+                             % (formulation, sorted(self.VOELLMY_FORMULATIONS)))
+        mode = self.VOELLMY_FORMULATIONS[formulation]
+        if mode:
+            if mu is None or xi is None:
+                raise ValueError('set_voellmy_friction needs mu and xi')
+            from anuga.abstract_2d_finite_volumes.quantity import Quantity
+            for name in ('voellmy_mu', 'voellmy_xi', 'voellmy_cos'):
+                if name not in self.quantities:
+                    Quantity(self, name=name, register=True)
+            self.quantities['voellmy_mu'].set_values(mu, location='centroids')
+            self.quantities['voellmy_xi'].set_values(xi, location='centroids')
+            for name in ('voellmy_mu', 'voellmy_xi'):
+                if num.any(self.quantities[name].centroid_values < 0.0):
+                    raise ValueError('%s must be >= 0' % name)
+            self.quantities['voellmy_cos'].set_values(
+                self._bed_inclination_cos(), location='centroids')
+        self.voellmy_mode = mode
+
+        self._Domain_C_struct = None
+        self.gpu_interface = None
+        if hasattr(self, '_gpu_boundary_info_initialized'):
+            del self._gpu_boundary_info_initialized
+
+    def _bed_inclination_cos(self):
+        """cos(theta) of each triangle's bed plane, 1/sqrt(1 + zx^2 + zy^2)."""
+        xy = self.get_vertex_coordinates().reshape(-1, 3, 2)
+        z = self.quantities['elevation'].vertex_values
+        x0, y0 = xy[:, 0, 0], xy[:, 0, 1]
+        x1, y1 = xy[:, 1, 0], xy[:, 1, 1]
+        x2, y2 = xy[:, 2, 0], xy[:, 2, 1]
+        det = (y2 - y0) * (x1 - x0) - (y1 - y0) * (x2 - x0)
+        zx = ((y2 - y0) * (z[:, 1] - z[:, 0]) - (y1 - y0) * (z[:, 2] - z[:, 0])) / det
+        zy = ((x1 - x0) * (z[:, 2] - z[:, 0]) - (x2 - x0) * (z[:, 1] - z[:, 0])) / det
+        return 1.0 / num.sqrt(1.0 + zx * zx + zy * zy)
+
     def set_sloped_mannings_function(self, flag: bool = True) -> None:
         """Set mannings friction function to use the sloped
         wetted area.
@@ -4941,6 +5058,7 @@ A sediment fraction is a tracer -- so it is transported by the machinery of
             f'low_froude must be 0, 1 or 2, optionally | {LOW_FROUDE_TANGENTIAL_UPWIND}; got {low_froude}'
 
         self.low_froude = low_froude
+        self._refresh_solver_parameters()
 
     def set_tangential_upwind(self, flag: bool = True) -> None:
         """Upwind the edge-tangential momentum with the mass flux.
@@ -4963,6 +5081,7 @@ A sediment fraction is a tracer -- so it is transported by the machinery of
             self.low_froude = self.low_froude | LOW_FROUDE_TANGENTIAL_UPWIND
         else:
             self.low_froude = self.low_froude & ~LOW_FROUDE_TANGENTIAL_UPWIND
+        self._refresh_solver_parameters()
 
     def get_tangential_upwind(self) -> bool:
         """Return True if tangential momentum upwinding is on (see set_tangential_upwind)."""
@@ -6595,6 +6714,10 @@ A sediment fraction is a tracer -- so it is transported by the machinery of
         # happen before distribute_to_vertices_and_edges(), which uses the
         # interface in mode 2.
         self._ensure_gpu_interface()
+
+        # Settings changed since a C structure was built (set_low_froude after
+        # set_compute_mode, or between two evolve calls) take effect here.
+        self._refresh_solver_parameters()
 
         # Initial update of vertex and edge values before any STORAGE
         # and or visualisation.
@@ -8347,8 +8470,25 @@ A sediment fraction is a tracer -- so it is transported by the machinery of
         # per timestep.
         self._gpu_host_writes_suppressed = (gpu_mode and needs_cpu_sync)
         culverts_done = False
+
+        # Runs of consecutive rain (rate) operators go to one kernel each; see
+        # anuga/operators/gpu_rate_batch.py. Not while the host copy is the live
+        # one (needs_cpu_sync), and ANUGA_GPU_RATE_BATCH=0 turns it off.
+        plan = None
+        if gpu_mode and not needs_cpu_sync and _gpu_rate_batch_enabled():
+            if getattr(self, '_gpu_rate_batcher', None) is None:
+                from anuga.operators.gpu_rate_batch import GPURateBatcher
+                self._gpu_rate_batcher = GPURateBatcher(self)
+            if self._gpu_rate_batcher.has_batches(self.fractional_step_operators):
+                plan = self._gpu_rate_batcher.plan
+        if plan is None:
+            plan = [('op', o) for o in self.fractional_step_operators]
+
         try:
-            for operator in self.fractional_step_operators:
+            for kind, operator in plan:
+                if kind == 'batch':
+                    self._gpu_rate_batcher.apply_batch(operator)
+                    continue
                 if gpu_culverts_active and operator in self.gpu_culvert_manager.operators:
                     # Fire the whole batched culvert cycle in the slot of the FIRST
                     # culvert, then skip the rest — they were handled by that batch.
