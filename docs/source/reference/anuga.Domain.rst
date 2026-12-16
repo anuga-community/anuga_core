@@ -51,6 +51,7 @@
       ~Domain.evolve_to_end
       ~Domain.fix_negative_cells
       ~Domain.get_CFL
+      ~Domain.get_active_set_rebuilds
       ~Domain.get_active_set_stats
       ~Domain.get_algorithm_parameters
       ~Domain.get_area
