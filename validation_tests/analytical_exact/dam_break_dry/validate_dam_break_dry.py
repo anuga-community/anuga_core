@@ -55,7 +55,9 @@ class Test_results(unittest.TestCase):
         v2=(p2_st.y==v)
 
 
-        h0 = 1.0
+        # numerical_dam_break_dry.py: 10 m upstream, a dry bed downstream.
+        # The exact solver needs a positive downstream depth; 1e-9 m is dry.
+        h0 = 1.0e-9
         h1 = 10.0
 
         # calculate analytic values at various time slices
@@ -91,17 +93,15 @@ class Test_results(unittest.TestCase):
         print(indent+'Errors in xvelocity: ', eu10, eu50, eu100)
 
 
-        assert eh10 < 0.1,  'Relative L^1 error %g greater than 0.1'% eh10
-        assert eh50 < 0.1,  'Relative L^1 error %g greater than 0.1'% eh50
-        assert eh100 < 0.15, 'Relative L^1 error %g greater than 0.15'% eh100
-
-        assert euh10 < 0.25,  'Relative L^1 error %g greater than 0.25'% euh10
-        assert euh50 < 0.25,  'Relative L^1 error %g greater than 0.25'% euh50
-        assert euh100 < 0.25, 'Relative L^1 error %g greater than 0.25'% euh100
-
-        assert eu10 < 2.0,  'Relative L^1 error %g greater than 2.0'% eu10
-        assert eu50 < 2.0,  'Relative L^1 error %g greater than 2.0'% eu50
-        assert eu100 < 0.3, 'Relative L^1 error %g greater than 0.3'% eu100
+        # Tolerances about 3x the worst of DE0, DE1, DE2 and DE_ader2
+        # (stage ~0.1%; the velocity error at early times is at the dry front).
+        for name, err, tol in [('stage t10', eh10, 0.005), ('stage t50', eh50, 0.005),
+                               ('stage t100', eh100, 0.005),
+                               ('xmom t10', euh10, 0.05), ('xmom t50', euh50, 0.02),
+                               ('xmom t100', euh100, 0.01),
+                               ('xvel t10', eu10, 0.4), ('xvel t50', eu50, 0.15),
+                               ('xvel t100', eu100, 0.01)]:
+            assert err < tol, 'Relative L^1 error in %s %g greater than %g' % (name, err, tol)
  
 
 

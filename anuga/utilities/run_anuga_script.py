@@ -32,6 +32,25 @@ def run_script(script, args=None, np=1, alg=None, verbose=False, debug=False,
         cmd.append('-v')
     if debug:
         cmd.append('-d')
+    # Compute-mode options: unset (absent from args, or None) means the child
+    # keeps its own default, so pass on only what was given. Most validation
+    # scripts never read -mpm or -nt themselves, so they also go into the
+    # child's environment, which every Domain and OpenMP do read.
+    env = None
+    if args is not None:
+        import os
+        env = dict(os.environ)
+        mpm = getattr(args, 'multiprocessor_mode', None)
+        if mpm is not None:
+            cmd += ['-mpm', str(mpm)]
+            env['ANUGA_DEFAULT_COMPUTE_MODE'] = 'unified' if int(mpm) == 2 else 'legacy'
+        nt = getattr(args, 'omp_num_threads', None)
+        if nt is not None:
+            cmd += ['-nt', str(nt)]
+            env['OMP_NUM_THREADS'] = str(nt)
+        go = getattr(args, 'gpu_offload', None)
+        if go is not None:
+            cmd.append('-go' if go else '-ngo')
 
     if verbose:
         print(50*'=')
@@ -39,7 +58,7 @@ def run_script(script, args=None, np=1, alg=None, verbose=False, debug=False,
         print(50*'=')
 
     try:
-        return subprocess.call(cmd)
+        return subprocess.call(cmd, env=env)
     except Exception:
         return 1
 
