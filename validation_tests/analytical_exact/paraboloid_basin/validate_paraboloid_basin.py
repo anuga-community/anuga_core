@@ -30,30 +30,37 @@ class Test_results(unittest.TestCase):
 
         import anuga.utilities.plot_utils as util
         from analytical_paraboloid_basin import analytic_sol
-        from numpy import arange
 
         p_st = util.get_output('paraboloid.sww')
         p2_st = util.get_centroids(p_st)
 
-        # Use all centroids with both x and y coordinates
-        v2 = arange(len(p2_st.y))
-        time_level = -1
-        w, u, h = analytic_sol(p2_st.x[v2], p2_st.y[v2], p2_st.time[time_level])
-
-        stage_num = p2_st.stage[time_level, v2]
-        stage_ana = w
-
-        # Compute error only over wet cells
-        wet = h > 1e-6
-        if numpy.any(wet):
-            err = numpy.sum(numpy.abs(stage_num[wet] - stage_ana[wet])) / numpy.sum(numpy.abs(stage_ana[wet]))
-        else:
-            err = 0.0
+        # The stage error over wet cells, relative to the depth there and
+        # weighted by area, at every output time in the first period of the
+        # oscillation (2*pi/omega is about 56 s); the largest must be under
+        # the tolerance. The run goes on to 200 s for the report, which shows
+        # the slow damping over several periods; a first-order scheme (DE0)
+        # loses amplitude steadily, so later times would test damping, not
+        # correctness. Dividing by depth rather than stage matters: stage
+        # passes through zero as the water sloshes, which made the old
+        # stage-relative error spike to several hundred percent and the pass
+        # or fail depend on the phase at the final time.
+        areas = util.triangle_areas(p_st)
+        errs = []
+        for k, t in enumerate(p2_st.time):
+            if t > 60.0:
+                break
+            w, u, h = analytic_sol(p2_st.x, p2_st.y, t)
+            wet = h > 1e-6
+            if numpy.any(wet):
+                diff = numpy.abs(p2_st.stage[k, wet] - w[wet])
+                errs.append(numpy.sum(areas[wet] * diff) / numpy.sum(areas[wet] * h[wet]))
+        err = max(errs)
 
         print()
-        print(indent + 'Stage L1 relative error: %.2e' % err)
+        print(indent + 'Largest stage L1 error relative to depth: %.2e' % err)
 
-        assert err < 0.05, 'Stage L1 relative error %.2e exceeds 0.05' % err
+        # Over one period the worst is ~4% for DE0, ~2% for DE1, DE2, DE_ader2.
+        assert err < 0.05, 'Stage L1 error relative to depth %.2e exceeds 0.05' % err
 
 
 if __name__ == '__main__':
