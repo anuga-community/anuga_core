@@ -100,6 +100,50 @@ class Test_active_set(unittest.TestCase):
         # the reference never engaged it
         assert ref.get_active_set_stats() == (1.0, 0)
 
+    def test_amortized_rebuild_matches_every_step(self):
+        """every=K gives the same answer as rebuilding every step.
+
+        The candidate superset yields the same active SETS as a full scan,
+        so the results can differ only by scatter-atomic summation order.
+        A high pool on a slope makes the wet front advance through the run,
+        so cells enter the active set from outside the first candidate.
+        """
+        def run(every, name):
+            d = _make_domain(name)
+            d.set_quantity('stage', 4.0)               # wet for x < 40, spreading
+            d.set_multiprocessor_mode(2)
+            d.set_use_active_set(True, every=every)
+            self._evolve(d, finaltime=8.0)
+            return d
+
+        ref = run(1, 'as_k1')
+        amo = run(8, 'as_k8')
+        assert amo.active_set_every == 8
+
+        for q in ('stage', 'xmomentum', 'ymomentum'):
+            a = amo.quantities[q].centroid_values
+            r = ref.quantities[q].centroid_values
+            assert np.allclose(a, r, atol=1e-8, rtol=1e-6), \
+                f'{q}: max diff {np.abs(a - r).max()}'
+
+        frac, samples = amo.get_active_set_stats()
+        assert samples > 0 and frac < 0.9
+        # The restricted path really ran: a whole-mesh rebuild only every
+        # K-th sampled step, never every step.
+        rebuilds = amo.get_active_set_rebuilds()
+        assert 0 < rebuilds <= (samples + 7) // 8, (rebuilds, samples)
+        assert ref.get_active_set_rebuilds() == 0
+
+    def test_amortized_rebuild_refused_with_operators(self):
+        """every>1 falls back to 1 when a rate operator is attached."""
+        from anuga.operators.rate_operators import Rate_operator
+
+        domain = _make_domain('as_k_rain')
+        domain.set_multiprocessor_mode(2)
+        Rate_operator(domain, rate=0.0)
+        domain.set_use_active_set(True, every=16)
+        assert domain.active_set_every == 1
+
     def test_rain_on_inactive_cells_is_not_lost(self):
         """A rate operator wetting dry (inactive) cells conserves volume."""
         from anuga.operators.rate_operators import Rate_operator
