@@ -93,8 +93,8 @@ if myid == 0:
             r = sqrt(x[i]*x[i] + y[i]*y[i])
             w[i] = D0*((sqrt(1-A*A))/(1.-A*cos(omega*t))
                     -1.-r*r/L/L*((1.-A*A)/((1.-A*cos(omega*t))**2)-1.))
-        if w[i] < z[i]:
-            w[i] = z[i]
+            if w[i] < z[i]:
+                w[i] = z[i]
         return w
     domain.set_quantity('stage', stage_init)
 
