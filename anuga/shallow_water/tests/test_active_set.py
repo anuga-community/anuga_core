@@ -144,6 +144,43 @@ class Test_active_set(unittest.TestCase):
         domain.set_use_active_set(True, every=16)
         assert domain.active_set_every == 1
 
+    def test_amortized_rebuild_refused_for_operator_attached_later(self):
+        """An operator attached after set_use_active_set(every=K) also
+        drops every to 1, at the first step."""
+        from anuga.operators.rate_operators import Rate_operator
+
+        domain = _make_domain('as_k_rain_late')
+        domain.set_multiprocessor_mode(2)
+        domain.set_use_active_set(True, every=16)
+        assert domain.active_set_every == 16
+        Rate_operator(domain, rate=0.0)
+        self._evolve(domain, finaltime=1.0)
+        assert domain.active_set_every == 1
+
+    def test_rain_attached_mid_run_matches_every_step(self):
+        """Rain attached between yields on dry upslope cells gives the same
+        stage as every=1 (it used to sit still until the next rebuild)."""
+        from anuga.operators.rate_operators import Rate_operator
+
+        region = [[60., 5.], [90., 5.], [90., 95.], [60., 95.]]
+
+        def run(every, name):
+            d = _make_domain(name)
+            d.set_multiprocessor_mode(2)
+            d.set_use_active_set(True, every=every)
+            for t in d.evolve(yieldstep=1.0, finaltime=4.0):
+                if t == 1.0:
+                    Rate_operator(d, rate=0.01, polygon=region)
+            return d
+
+        ref = run(1, 'as_mid_k1')
+        amo = run(32, 'as_mid_k32')
+        assert amo.active_set_every == 1
+        a = amo.quantities['stage'].centroid_values
+        r = ref.quantities['stage'].centroid_values
+        assert np.allclose(a, r, atol=1e-8, rtol=1e-6), \
+            f'stage: max diff {np.abs(a - r).max()}'
+
     def test_rain_on_inactive_cells_is_not_lost(self):
         """A rate operator wetting dry (inactive) cells conserves volume."""
         from anuga.operators.rate_operators import Rate_operator

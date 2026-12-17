@@ -4858,21 +4858,19 @@ A sediment fraction is a tracer -- so it is transported by the machinery of
         It is refused, with a warning (``every`` falls back to 1), when any
         fractional-step operator is attached -- rain, inlets, culverts can
         add water outside the superset, where it would go unnoticed for up
-        to K steps.
+        to K steps.  An operator attached afterwards, even mid-run, is caught
+        at the next step and also drops ``every`` to 1, with a warning.
         """
         every = int(every)
         if every < 1:
             raise ValueError('every must be >= 1, got %d' % every)
-        # boundary_flux_integral_operator is a built-in diagnostic: it measures
-        # boundary flux and never adds water, so it does not count.
-        water_ops = [op for op in getattr(self, 'fractional_step_operators', [])
-                     if type(op).__name__ != 'boundary_flux_integral_operator']
-        if flag and every > 1 and water_ops:
+        if flag and every > 1 and self._active_set_water_operators():
             log.warning('set_use_active_set(every=%d): fractional-step '
                         'operators are attached and may wet cells outside '
                         'the candidate superset; using every=1.' % every)
             every = 1
         self.active_set_every = every
+        self._active_set_ops_checked = len(getattr(self, 'fractional_step_operators', []))
         self.use_active_set = bool(flag)
         gi = getattr(self, 'gpu_interface', None)
         if gi is not None and getattr(gi, 'gpu_dom', None) is not None:
@@ -4895,6 +4893,35 @@ A sediment fraction is a tracer -- so it is transported by the machinery of
                             'attached (%s): results stay correct, but rained '
                             'regions activate and the speedup degrades under '
                             'widespread rain.' % ', '.join(rate_like))
+
+    def _active_set_water_operators(self):
+        """Fractional-step operators that may add water outside the active
+        set. boundary_flux_integral_operator is a built-in diagnostic: it
+        measures boundary flux and never adds water, so it does not count."""
+        return [op for op in getattr(self, 'fractional_step_operators', [])
+                if type(op).__name__ != 'boundary_flux_integral_operator']
+
+    def _check_active_set_every(self):
+        """Fall back to every=1 if an operator was attached after
+        set_use_active_set(True, every=K). Called each step by the C step
+        functions; only looks again when the number of operators changes."""
+        if getattr(self, 'active_set_every', 1) <= 1:
+            return
+        n = len(getattr(self, 'fractional_step_operators', []))
+        if n == getattr(self, '_active_set_ops_checked', -1):
+            return
+        self._active_set_ops_checked = n
+        if not self._active_set_water_operators():
+            return
+        log.warning('active-set stepping with every=%d: a fractional-step '
+                    'operator was attached afterwards and may wet cells '
+                    'outside the candidate superset; using every=1.'
+                    % self.active_set_every)
+        self.active_set_every = 1
+        gi = getattr(self, 'gpu_interface', None)
+        if gi is not None and getattr(gi, 'gpu_dom', None) is not None:
+            from anuga.shallow_water.sw_domain_gpu_ext import set_use_active_set_gpu
+            set_use_active_set_gpu(gi.gpu_dom, 1 if self.get_use_active_set() else 0, 1)
 
     def get_use_active_set(self) -> bool:
         """Whether active-set stepping is requested (see set_use_active_set)."""
@@ -7283,6 +7310,7 @@ A sediment fraction is a tracer -- so it is transported by the machinery of
         Falls back to _evolve_one_ader2_step_gpu() if any boundary requires CPU.
         Rate_operators must be applied separately (after this call).
         """
+        self._check_active_set_every()
         from anuga.shallow_water.sw_domain_gpu_ext import (
             evolve_one_ader2_step_gpu,
             set_transmissive_n_zero_t_stage,
@@ -7690,6 +7718,7 @@ A sediment fraction is a tracer -- so it is transported by the machinery of
         - Only supports GPU-evaluated boundary types
         - Rate_operators must be applied separately (after this call)
         """
+        self._check_active_set_every()
         from anuga.shallow_water.sw_domain_gpu_ext import (
             evolve_one_euler_step_gpu,
             set_transmissive_n_zero_t_stage,
@@ -7793,6 +7822,7 @@ A sediment fraction is a tracer -- so it is transported by the machinery of
         - Only supports GPU-evaluated boundary types
         - Rate_operators must be applied separately (after this call)
         """
+        self._check_active_set_every()
         from anuga.shallow_water.sw_domain_gpu_ext import (
             evolve_one_rk2_step_gpu,
             set_transmissive_n_zero_t_stage,
