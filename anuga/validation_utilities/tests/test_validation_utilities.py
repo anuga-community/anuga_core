@@ -46,6 +46,38 @@ class TestRunValidationScript(unittest.TestCase):
         self.assertTrue(callable(run_validation_script))
 
 
+class TestRunAnugaScriptForwardsArgs(unittest.TestCase):
+    """run_anuga_script passes the compute-mode options on to the child."""
+
+    def _cmd(self, argv):
+        import anuga
+        args = anuga.create_standard_parser().parse_args(argv)
+        with patch('subprocess.call', return_value=0) as mock_call:
+            anuga.run_anuga_script('child.py', args=args)
+        self.env = mock_call.call_args[1]['env']
+        return mock_call.call_args[0][0]
+
+    def test_multiprocessor_mode_is_passed_on(self):
+        cmd = self._cmd(['-mpm', '2'])
+        self.assertIn('-mpm', cmd)
+        self.assertEqual(cmd[cmd.index('-mpm') + 1], '2')
+        # most child scripts never read -mpm: the environment is what works
+        self.assertEqual(self.env['ANUGA_DEFAULT_COMPUTE_MODE'], 'unified')
+        cmd = self._cmd(['-mpm', '1'])
+        self.assertEqual(self.env['ANUGA_DEFAULT_COMPUTE_MODE'], 'legacy')
+
+    def test_threads_and_offload_are_passed_on(self):
+        cmd = self._cmd(['-nt', '4', '-ngo'])
+        self.assertEqual(cmd[cmd.index('-nt') + 1], '4')
+        self.assertEqual(self.env['OMP_NUM_THREADS'], '4')
+        self.assertIn('-ngo', cmd)
+
+    def test_unset_options_are_not_passed_on(self):
+        cmd = self._cmd([])
+        for flag in ('-mpm', '-nt', '-go', '-ngo'):
+            self.assertNotIn(flag, cmd)
+
+
 class TestTypeset(unittest.TestCase):
     """typeset_report wraps pdflatex; must not raise when pdflatex is absent."""
 
