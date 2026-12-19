@@ -17,6 +17,7 @@ python_sources = [
 'test_plot_utils_tracers.py',
 'test_import_without_matplotlib.py',
 'test_quantity_setting_functions.py',
+'test_run_isolated_tests.py',
 'test_sparse.py',
 'test_spatialInputUtil.py',
 'test_system_tools.py',

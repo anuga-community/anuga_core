@@ -52,10 +52,12 @@ Examples
 
 import argparse
 import concurrent.futures
+import json
 import os
 import re
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -101,8 +103,7 @@ _COUNT_RE = re.compile(
 
 
 def _find_rootdir(start):
-    """Nearest ancestor of *start* with a project/config marker — the directory
-    pytest treats as rootdir and emits node ids relative to."""
+    """Nearest ancestor of *start* with a project/config marker, else *start*."""
     p = Path(start).resolve()
     if not p.is_dir():
         p = p.parent
@@ -113,14 +114,9 @@ def _find_rootdir(start):
     return p
 
 
-# Run every child pytest process from a stable rootdir and use absolute paths, so
-# the harness works no matter which directory it was launched from (e.g.
-# sandpit/). pytest emits node ids relative to the rootdir; running the children
-# anywhere else makes them "file or directory not found". Seed the search from the
-# current working directory rather than this script's own location: now that the
-# script is installed to bindir (far from both the repo and the tests), the cwd is
-# the reliable anchor — inside a checkout it walks up to the repo root, and from an
-# installed command run anywhere it falls back to the cwd.
+# Run every child pytest process from one stable directory, whichever directory the
+# harness was launched from (e.g. sandpit/): the repo root inside a checkout,
+# otherwise the cwd. Node ids are absolute (see collect()), so they don't depend on it.
 ROOTDIR = _find_rootdir(Path.cwd())
 
 
@@ -134,68 +130,23 @@ def _abs_target(tok):
     return tok
 
 
-# Directories to resolve relative node ids against, most specific first.
-# Populated in main() from the resolved targets; ROOTDIR is the last resort.
-#
-# WHY THIS EXISTS: pytest emits node ids relative to ITS OWN rootdir, which is
-# the common ancestor of the targets -- the test file's directory for a single
-# file, the package directory for a --pyargs package. That is NOT the same as
-# this script's ROOTDIR (derived from the cwd). Inside a source checkout the two
-# coincide, so resolving against ROOTDIR alone worked; for an installed package
-# outside a checkout (a container, a wheel install) it does not, and every child
-# was handed an unresolvable id like 'test_DE_gpu_omp.py::Test::test_x',
-# reported "file or directory not found", and was classified CRASH.
-_BASE_DIRS = []
+# Collects in a child process and writes the node ids, with absolute paths, as JSON.
+# The ids come from pytest's own items rather than its printed output: that prints
+# paths relative to a rootdir we would have to guess, and parametrised ids may
+# contain spaces.
+_COLLECT = """
+import json, sys
+import pytest
 
+class Collect:
+    def pytest_collection_finish(self, session):
+        ids = [str(item.path) + '::' + item.nodeid.partition('::')[2]
+               for item in session.items]
+        with open(sys.argv[1], 'w') as f:
+            json.dump(ids, f)
 
-def _register_base_dirs(targets, pyargs):
-    """Record where pytest will have rooted its node ids for these targets."""
-    dirs = []
-    for tok in targets:
-        path = tok.partition("::")[0]
-        if pyargs:
-            # A module/package name: resolve it to its location on disk.
-            try:
-                import importlib.util
-                spec = importlib.util.find_spec(path)
-            except Exception:
-                spec = None
-            if spec is None:
-                continue
-            if spec.submodule_search_locations:      # package
-                dirs += [Path(d) for d in spec.submodule_search_locations]
-            elif spec.origin:                        # module
-                dirs.append(Path(spec.origin).parent)
-        else:
-            p = Path(path)
-            dirs.append(p if p.is_dir() else p.parent)
-    seen, out = set(), []
-    for d in dirs + [ROOTDIR]:
-        d = d.resolve()
-        if d not in seen and d.is_dir():
-            seen.add(d)
-            out.append(d)
-    _BASE_DIRS[:] = out
-
-
-def _abs_nodeid(nodeid):
-    """Resolve a collected node id to an absolute one.
-
-    Node ids already absolute pass through. A relative id is resolved against
-    ROOTDIR first (preserving in-checkout behaviour exactly), then against the
-    target-derived base directories. A candidate is only accepted when it names
-    a real FILE -- a bare directory match would fabricate a nonsense id."""
-    path, sep, rest = nodeid.partition("::")
-    if not path:
-        return nodeid
-    p = Path(path)
-    if p.is_absolute():
-        return str(p) + sep + rest
-    for base in (ROOTDIR, *_BASE_DIRS):
-        cand = base / path
-        if cand.is_file():
-            return str(cand) + sep + rest
-    return nodeid
+sys.exit(pytest.main(sys.argv[2:], plugins=[Collect()]))
+"""
 
 # Status -> short label used in the live log and summary
 PASS, FAIL, SKIP, ERROR, CRASH, TIMEOUT, NOTESTS = (
@@ -223,23 +174,19 @@ def _base_env():
 
 
 def collect(targets, pyargs, k_expr):
-    """Return the list of test node ids pytest would run for the targets."""
-    cmd = [sys.executable, "-m", "pytest", "--collect-only", "-q",
-           "-p", "no:cacheprovider", *_EXTRA_ARGS]
+    """Return the absolute node ids of the tests pytest would run for the targets."""
+    args = ["--collect-only", "-q", "-p", "no:cacheprovider", *_EXTRA_ARGS]
     if pyargs:
-        cmd.append("--pyargs")
+        args.append("--pyargs")
     if k_expr:
-        cmd += ["-k", k_expr]
-    cmd += targets
-    proc = subprocess.run(cmd, capture_output=True, text=True,
-                          env=_base_env(), cwd=str(ROOTDIR))
-    ids = []
-    for line in proc.stdout.splitlines():
-        line = line.strip()
-        # node-id lines contain '::'; the trailing summary lines ("123 tests
-        # collected", "no tests ran", warnings, etc.) do not.
-        if "::" in line and not line.startswith(("<", "=", "-")):
-            ids.append(line.split(" ")[0])
+        args += ["-k", k_expr]
+    args += targets
+    with tempfile.TemporaryDirectory() as tmp:
+        out = Path(tmp) / "ids.json"
+        proc = subprocess.run([sys.executable, "-c", _COLLECT, str(out), *args],
+                              capture_output=True, text=True,
+                              env=_base_env(), cwd=str(ROOTDIR))
+        ids = json.loads(out.read_text()) if out.exists() else []
     if not ids and proc.returncode not in (0, 5):
         sys.stderr.write(proc.stdout + proc.stderr)
     return ids
@@ -315,23 +262,11 @@ def main(argv=None):
     print(f"Compute mode: {mode}"
           f"{'' if COMPUTE_MODE else ' (inherited)'}", flush=True)
     print(f"Collecting tests from: {' '.join(targets)}", flush=True)
-    _register_base_dirs(targets, args.pyargs)
-    ids = [_abs_nodeid(n) for n in collect(targets, args.pyargs, args.k_expr)]
+    ids = collect(targets, args.pyargs, args.k_expr)
     if not ids:
         print("No tests collected.", file=sys.stderr)
         return 2
 
-    # An id that still is not an existing file cannot be run by any child. That
-    # is a harness bug, not a test failure: say so once, instead of spawning N
-    # children that each report "file or directory not found" as a CRASH.
-    unresolved = [n for n in ids if not Path(n.partition("::")[0]).is_file()]
-    if unresolved:
-        print(f"ERROR: {len(unresolved)} of {len(ids)} collected node ids could "
-              f"not be resolved to a file on disk.\n"
-              f"  first: {unresolved[0]}\n"
-              f"  searched: {', '.join(str(d) for d in (ROOTDIR, *_BASE_DIRS))}\n"
-              f"This is a bug in the runner, not a test failure.", file=sys.stderr)
-        return 2
     print(f"Running {len(ids)} tests, one per process "
           f"(timeout {args.timeout:g}s, jobs {args.jobs}).\n", flush=True)
 
