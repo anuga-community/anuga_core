@@ -950,7 +950,11 @@ static void gpu_culvert_gather_inlets(struct gpu_domain *GD,
     // summation order matches the old host loop exactly. Only the per-inlet
     // sums (2*nc doubles ×4 ≈ a few KB) travel back to the host — not every
     // triangle value.
+    #ifdef CPU_ONLY_MODE
+    #pragma omp parallel for
+    #else
     #pragma omp target teams distribute parallel for
+    #endif
     for (int s = 0; s < ne; s++) {
         double sum_stage = 0.0, sum_depth = 0.0, sum_xmom = 0.0, sum_ymom = 0.0;
         int start = sst[s];
@@ -1234,7 +1238,11 @@ static void gpu_culvert_scatter(struct gpu_domain *GD,
     if (carry && culvert_tracer_scratch(GD, (int)ns_tr) != 0) carry = 0;
     double *hold = CO->scratch_tr_hold;
     if (carry) {
+        #ifdef CPU_ONLY_MODE
+        #pragma omp parallel for
+        #else
         #pragma omp target teams distribute parallel for
+        #endif
         for (int j = 0; j < nt; j++) {
             int i = si[j];
             double dj = stage_c[i] - bed_c[i];
@@ -1242,7 +1250,11 @@ static void gpu_culvert_scatter(struct gpu_domain *GD,
         }
     }
 
+    #ifdef CPU_ONLY_MODE
+    #pragma omp parallel for
+    #else
     #pragma omp target teams distribute parallel for
+    #endif
     for (int s = 0; s < ne; s++) {
         culvert_level_inlet_surface(si + sst[s], sa + sst[s], scn[s],
                                     nd[s], nx[s], ny[s],
@@ -1259,7 +1271,11 @@ static void gpu_culvert_scatter(struct gpu_domain *GD,
         double *tT = CO->scratch_tr_T;
         double *tG = CO->scratch_tr_G;
         double *tc = CO->scratch_tr_c;
+        #ifdef CPU_ONLY_MODE
+        #pragma omp parallel for
+        #else
         #pragma omp target teams distribute parallel for
+        #endif
         for (int s = 0; s < ne; s++) {
             double g = 0.0;
             for (anuga_int k = 0; k < ns; k++) tT[s * ns + k] = 0.0;
@@ -1297,7 +1313,11 @@ static void gpu_culvert_scatter(struct gpu_domain *GD,
         #pragma omp target update to(tc[0:nc*ns])
 
         // Cells that gained water receive it at that concentration.
+        #ifdef CPU_ONLY_MODE
+        #pragma omp parallel for
+        #else
         #pragma omp target teams distribute parallel for
+        #endif
         for (int s = 0; s < ne; s++) {
             int c = s / 2;
             for (int j = sst[s]; j < sst[s] + scn[s]; j++) {

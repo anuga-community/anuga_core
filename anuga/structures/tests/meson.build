@@ -5,6 +5,7 @@ python_sources = [
   'test_culvert_friction_limit.py',
   'test_weir_trapezoid_hydraulics.py',
   'test_boyd_pipe_operator.py',
+  'test_culvert_cpu_memory.py',
   'test_inlet_operator.py',
   'test_inlet_tracers.py',
   'test_structure_tracers.py',
