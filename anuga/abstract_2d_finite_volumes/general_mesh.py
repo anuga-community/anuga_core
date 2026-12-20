@@ -63,7 +63,7 @@ class General_mesh:
                  nodes,
                  triangles,
                  geo_reference=None,
-                 use_inscribed_circle=False,
+                 use_inscribed_circle=None,
                  verbose=False):
         """Build triangular 2d mesh from nodes and triangle information
 
@@ -237,41 +237,40 @@ class General_mesh:
 
 
 
-        if self.use_inscribed_circle == False:
-            #OLD code. Computed radii may exceed that of an
-            #inscribed circle
+        # Two measures of the cell radius used in the CFL time step:
+        #   old:       distance from the centroid to the nearest edge midpoint
+        #   inscribed: radius of the inscribed circle, 2*area/perimeter
+        # Neither is always the smaller: the old one is ~4x too large on thin
+        # right-angled triangles (narrow channels, #548), the inscribed one is
+        # larger on flat obtuse triangles. use_inscribed_circle=None (default)
+        # takes the smaller per triangle; True/False force one measure.
 
-            #Midpoints
-            xm0 = (x1 + x2) / 2
-            ym0 = (y1 + y2) / 2
+        #Midpoints
+        xm0 = (x1 + x2) / 2
+        ym0 = (y1 + y2) / 2
 
-            xm1 = (x2 + x0) / 2
-            ym1 = (y2 + y0) / 2
+        xm1 = (x2 + x0) / 2
+        ym1 = (y2 + y0) / 2
 
-            xm2 = (x0 + x1) / 2
-            ym2 = (y0 + y1) / 2
+        xm2 = (x0 + x1) / 2
+        ym2 = (y0 + y1) / 2
 
+        cx = self.centroid_coordinates[:,0]
+        cy = self.centroid_coordinates[:,1]
+        d0 = num.sqrt((cx - xm0)**2 + (cy - ym0)**2)
+        d1 = num.sqrt((cx - xm1)**2 + (cy - ym1)**2)
+        d2 = num.sqrt((cx - xm2)**2 + (cy - ym2)**2)
+        old_radii = num.minimum(num.minimum(d0, d1), d2)
 
-            #The radius is the distance from the centroid of
-            #a triangle to the midpoint of the side of the triangle
-            #closest to the centroid
+        #Radius of the inscribed circle (code by Peter Row)
+        inscribed_radii = 2.0 * self.areas / (l0 + l1 + l2)
 
-            d0 = num.sqrt((self.centroid_coordinates[:,0] - xm0)**2 + (self.centroid_coordinates[:,1] - ym0)**2)
-            d1 = num.sqrt((self.centroid_coordinates[:,0] - xm1)**2 + (self.centroid_coordinates[:,1] - ym1)**2)
-            d2 = num.sqrt((self.centroid_coordinates[:,0] - xm2)**2 + (self.centroid_coordinates[:,1] - ym2)**2)
-
-
-            self.radii[:] = num.minimum(num.minimum(d0, d1), d2)
-
+        if self.use_inscribed_circle is None:
+            self.radii[:] = num.minimum(old_radii, inscribed_radii)
+        elif self.use_inscribed_circle:
+            self.radii[:] = inscribed_radii
         else:
-            #NEW code added by Peter Row. True radius
-            #of inscribed circle is computed
-
-            a = num.sqrt((x0-x1)**2+(y0-y1)**2)
-            b = num.sqrt((x1-x2)**2+(y1-y2)**2)
-            c = num.sqrt((x2-x0)**2+(y2-y0)**2)
-
-            self.radii[:] = 2.0 * self.areas / (a+b+c)
+            self.radii[:] = old_radii
 
 
         # Build structure listing which triangles belong to which node.

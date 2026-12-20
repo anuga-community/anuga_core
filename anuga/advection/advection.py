@@ -34,7 +34,7 @@ class Advection_Domain(Generic_Domain):
                  boundary = None,
                  tagged_elements = None,
                  geo_reference = None,
-                 use_inscribed_circle=False,
+                 use_inscribed_circle=None,
                  velocity = None,
                  full_send_dict=None,
                  ghost_recv_dict=None,

@@ -78,7 +78,7 @@ class Generic_Domain:
                  other_quantities=None,
                  tagged_elements=None,
                  geo_reference=None,
-                 use_inscribed_circle=False,
+                 use_inscribed_circle=None,
                  mesh_filename=None,
                  use_cache=False,
                  verbose=False,
@@ -122,9 +122,12 @@ class Generic_Domain:
         geo_reference : GeoReference, optional
             Georeferencing information for the mesh.
             Default is None.
-        use_inscribed_circle : bool, optional
-            Whether to use inscribed circle for mesh calculations.
-            Default is False.
+        use_inscribed_circle : bool or None, optional
+            Cell radius used in the CFL time step. None (default): the
+            smaller of the inscribed-circle radius and the centroid to
+            nearest-edge-midpoint distance, per triangle. True: the
+            inscribed circle. False: the centroid-midpoint distance (the
+            default before #548).
         mesh_filename : str, optional
             Path to mesh file. Overrides source if provided.
             Default is None.
