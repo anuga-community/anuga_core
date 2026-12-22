@@ -3874,7 +3874,9 @@ double core_compute_fluxes_central(struct domain *D, int substep_count, int time
 
             // Pressure gradient (gravity) terms
             double pressuregrad_work = length * (-g * 0.5 * (h_left * h_left - hle * hle
-                                       - (hle + hc) * (zl - zc)) + pressure_flux);
+                                       - (hle + hc) * (zl - zc)) + pressure_flux
+                                       + gpu_step_face_wall(hle, zl, z_half, ql[1], ql[2],
+                                                            n1, n2, g, epsilon, h_right));
             xmom_eu[k] -= normals[ki2] * pressuregrad_work;
             ymom_eu[k] -= normals[ki2 + 1] * pressuregrad_work;
 
@@ -4135,6 +4137,8 @@ void core_flux_apply_and_update(struct domain *D, double timestep,
     const double * restrict vcos_cv = D->voellmy_cos_centroid_values;
 
     double * restrict stage_ev = D->stage_edge_values;
+    double * restrict xmom_ev = D->xmom_edge_values;
+    double * restrict ymom_ev = D->ymom_edge_values;
     double * restrict height_ev = D->height_edge_values;
 
     double * restrict stage_siu = D->stage_semi_implicit_update;
@@ -4189,7 +4193,11 @@ void core_flux_apply_and_update(struct domain *D, double timestep,
 
             const double pg = pf_len
                 - length * g * 0.5 * (h_side * h_side - hle * hle
-                                      - (hle + hc) * (zl - zc));
+                                      - (hle + hc) * (zl - zc))
+                + length * gpu_step_face_wall(hle, zl, z_half, xmom_ev[p], ymom_ev[p],
+                                              normals[2 * p], normals[2 * p + 1],
+                                              g, minimum_allowed_height,
+                                              (nbr >= 0) ? fmax(stage_ev[3 * nbr + neighbour_edges[p]] - z_half, 0.0) : 0.0);
             eu_xmom -= normals[2 * p] * pg;
             eu_ymom -= normals[2 * p + 1] * pg;
         }
@@ -4617,7 +4625,9 @@ double core_compute_fluxes_scatter_on(struct domain *D, int substep_count,
             const double zc = bed_cv[k];
             const double pg = pf_len
                 - length * g * 0.5 * (h_left * h_left - hle * hle
-                                      - (hle + hc) * (zl - zc));
+                                      - (hle + hc) * (zl - zc))
+                + length * gpu_step_face_wall(hle, zl, z_half, ql[1], ql[2],
+                                              n1, n2, g, epsilon, h_right);
             const double ia = 1.0 / areas[k];
             const double ds = F0 * ia;
             const double dx = (F1 - n1 * pg) * ia;
@@ -4640,7 +4650,9 @@ double core_compute_fluxes_scatter_on(struct domain *D, int substep_count,
             const double zc_n = bed_cv[nbr];
             const double pg = pf_len
                 - length * g * 0.5 * (h_right * h_right - hre * hre
-                                      - (hre + hc_n) * (zr - zc_n));
+                                      - (hre + hc_n) * (zr - zc_n))
+                + length * gpu_step_face_wall(hre, zr, z_half, qr[1], qr[2],
+                                              -n1, -n2, g, epsilon, h_left);
             const double ia = 1.0 / areas[nbr];
             const double ds = -F0 * ia;
             const double dx = (-F1 - (-n1) * pg) * ia;
