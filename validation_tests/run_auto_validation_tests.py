@@ -64,9 +64,10 @@ prune_dirs = {'OUTPUT', '__pycache__', '.git', '.svn', '.pytest_cache',
 # >100 s each; towradgi_simulation builds the catchment mesh from the DEM,
 # where the plain towradgi case reuses the cached towradgi.tsh and comes in
 # under a minute; van_rijn_trench runs three 15 m flume experiments to
-# steady state.
+# steady state. carrier_greenspan_periodic takes about 400 s on one thread.
 long_dirs = ['bridge_hecras', 'bridge_hecras2', 'lateral_weir_hecras',
-             'towradgi_simulation', 'van_rijn_trench']
+             'towradgi_simulation', 'van_rijn_trench',
+             'carrier_greenspan_periodic', 'carrier_greenspan_transient']
 if not anuga_args.long:
     dirs_to_skip += long_dirs
 
