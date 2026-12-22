@@ -368,47 +368,6 @@ static inline void gpu_flux_function_central(
     }
 }
 
-// Damping of the normal momentum a cell carries into a step face.
-//
-// Where the bed at an edge (z_half) is above this cell's own edge bed (zl),
-// the part of the cell's edge water column below z_half meets a wall. The
-// hydrostatic terms give that wall its static force but no damping, unlike a
-// Reflective boundary, whose mirrored state gets the central-upwind
-// dissipation c h u_n from the flux function. Without it an explicit step
-// amplifies cross-flow beside dry or barely wet banks: still water in a slot
-// two or three cells across blew up at DE_ader2's default CFL (issue #548).
-//
-// This adds that dissipation, c h u_n with c = sqrt(g h), only where the face
-// is (nearly) fully blocked: weight = (theta - 0.9) / 0.1 with
-// theta = (z_half - zl) / hle, clipped to [0, 1]. Applied to every partly
-// blocked face, as on the staircase a centroid-set bed makes of any slope, it
-// acts as a drag of order slope * c * u that does not vanish with refinement
-// (normal depth 5.5% high at slope 0.01). Only the dissipation is added, not
-// the wall's advective flux: the full reflective flux made the paraboloid
-// basin less accurate (1.8% -> 2.9%). The weight also fades with the local
-// Froude number, (1 - |u_n| / c), so the damping acts on the near-rest
-// sloshing that goes unstable but not on a thin, fast front climbing a
-// coarse staircase: at full weight such a front stalls a cell short
-// (maximum run-up 3.67 m -> 2.67 m in test_get_maximum_inundation_de0). It
-// is not scaled by the low-Froude factor: the wall must stay dissipative.
-//
-// Returns the force along the outward normal (n1, n2) per unit edge length,
-// with the sign of the pressure-gradient work it is added to. Zero at rest,
-// so the scheme stays well balanced.
-static inline double gpu_step_face_wall(double hle, double zl, double z_half,
-                                        double uh, double vh,
-                                        double n1, double n2,
-                                        double g, double epsilon) {
-    if (!(hle > epsilon) || !(z_half > zl)) return 0.0;
-    double w = ((z_half - zl) / hle - 0.9) * 10.0;
-    if (!(w > 0.0)) return 0.0;
-    w = fmin(w, 1.0);
-    double c = sqrt(g * hle);
-    double qn = n1 * uh + n2 * vh;
-    w *= fmax(0.0, 1.0 - fabs(qn) / (hle * c));
-    return w * c * qn;
-}
-
 // ============================================================================
 // Riverwall/Weir Helper Functions (device code)
 // ============================================================================
