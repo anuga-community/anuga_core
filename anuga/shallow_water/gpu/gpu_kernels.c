@@ -635,7 +635,8 @@ double gpu_evolve_one_ader2_step(struct gpu_domain *GD, double max_timestep, int
     //              single flux call from Q^{n+1/2} → Allreduce → update Q^n
     //
     // Single-flux-call variant matching the CPU ADER-2 implementation.
-    // prev_dt is the timestep from the previous step; pass 0.0 on the first
+    // prev_dt is the predictor step: the previous CFL step cut to the next
+    // output time (Domain._ader2_predictor_dt, #574); pass 0.0 on the first
     // call to bootstrap with a plain Euler step.
     //
     // The fused edge predictor shifts edge values to Q^{n+1/2} in-place while
