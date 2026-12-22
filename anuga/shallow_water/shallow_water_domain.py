@@ -7111,6 +7111,31 @@ A sediment fraction is a tracer -- so it is transported by the machinery of
         # the mode-2 GPU loops.
         self.set_relative_time(initial_relative_time)
 
+    def _ader2_predictor_dt(self, yieldstep, finaltime):
+        """Time step for the ADER-2 predictor: the step about to be taken.
+
+        That step is not known until the fluxes are computed, so use the
+        previous step's CFL time step, cut to the time left before the next
+        yield or final time, the same cut that the step itself will get.
+        Using the previous step actually taken instead (#574) predicts the
+        step after each output time with the tiny last step before it, which
+        makes it a forward-Euler step: at CFL 1 a seiche then grows with every
+        yield.  0.0 on the first step (plain Euler bootstrap).  The same on
+        every MPI rank: the CFL step is the global one and the output times
+        are common.
+        """
+        cfl_dt = getattr(self, '_ader2_cfl_dt', 0.0)
+        if cfl_dt <= 0.0:
+            return 0.0
+        return min(cfl_dt, self._get_max_timestep_to_output_times(yieldstep, finaltime))
+
+    def _ader2_record_cfl_dt(self):
+        """Store this step's CFL time step, before the output-time cut."""
+        if self.fixed_flux_timestep is not None:
+            self._ader2_cfl_dt = self.fixed_flux_timestep
+        else:
+            self._ader2_cfl_dt = min(self.CFL * self.flux_timestep, self.evolve_max_timestep)
+
     def evolve_one_ader2_step(self, yieldstep, finaltime):
         """One ADER-2 timestep using the local Cauchy-Kovalewski predictor.
 
@@ -7120,9 +7145,10 @@ A sediment fraction is a tracer -- so it is transported by the machinery of
         in-place while centroid values remain at Q^n, eliminating the second
         extrapolation pass and the backup/saxpy restore pattern.
 
-        Single-flux-call variant: the previous step's CFL timestep is reused
-        for the predictor half-advance.  The first step bootstraps with dt=0
-        (Euler) to establish the initial CFL timestep.
+        Single-flux-call variant: the previous step's CFL timestep, cut to the
+        next output time, is used for the predictor half-advance (see
+        _ader2_predictor_dt).  The first step bootstraps with dt=0 (Euler) to
+        establish the initial CFL timestep.
 
         Cost: 1 flux call + 1 extrapolation + 1 edge C-K predictor (after step 1).
         Accuracy: 2nd-order in space and time.
@@ -7137,11 +7163,8 @@ A sediment fraction is a tracer -- so it is transported by the machinery of
 
         from .sw_domain_openmp_ext import ader_ck_predictor_edge
 
-        # Bootstrap: prev_dt=0 on first call → Euler step to establish CFL dt
-        if not hasattr(self, '_ader2_prev_dt'):
-            self._ader2_prev_dt = 0.0
-
-        prev_dt = self._ader2_prev_dt
+        # 0.0 on the first call: an Euler step to establish the CFL dt
+        prev_dt = self._ader2_predictor_dt(yieldstep, finaltime)
 
         # Extrapolate Q^n centroids → edges (1 pass; centroids untouched)
         self.distribute_to_vertices_and_edges(distribute_to_vertices=False)
@@ -7158,16 +7181,12 @@ A sediment fraction is a tracer -- so it is transported by the machinery of
         self.compute_forcing_terms()
 
         # Clip to yieldstep / finaltime / evolve_max_timestep.
-        # In MPI parallel mode update_timestep does an Allreduce so that
-        # self.timestep is the global-minimum CFL dt across all ranks.
-        # _ader2_prev_dt must equal the timestep actually taken so that
-        # all ranks use the same predictor half-step next iteration;
-        # saving the local flux_timestep before the Allreduce would give
-        # each rank a different prev_dt, corrupting ghost-boundary edges.
+        # In MPI parallel mode update_timestep does an Allreduce, after which
+        # flux_timestep is the global minimum, so every rank records the same
+        # CFL dt for the next predictor (a local value would give each rank a
+        # different predictor half-step, corrupting ghost-boundary edges).
         self.update_timestep(yieldstep, finaltime)
-
-        # Record the timestep actually taken as prev_dt for the next predictor.
-        self._ader2_prev_dt = self.timestep
+        self._ader2_record_cfl_dt()
 
         # Q^n centroids are untouched — update directly (no saxpy restore needed)
         self.update_conserved_quantities()           # Q^{n+1} = Q^n + dt*R(Q^{n+1/2})
@@ -7178,7 +7197,7 @@ A sediment fraction is a tracer -- so it is transported by the machinery of
         Fallback when the C ADER-2 loop cannot be used (e.g., unsupported
         boundary types). Prefer _evolve_one_ader2_step_c() for better performance.
 
-        Uses the fused edge predictor with _ader2_prev_dt to match the CPU path
+        Uses the fused edge predictor with _ader2_predictor_dt() to match the CPU path
         exactly (single flux call, no backup/restore of centroid values needed).
         """
         from anuga.shallow_water.sw_domain_gpu_ext import (
@@ -7213,10 +7232,8 @@ A sediment fraction is a tracer -- so it is transported by the machinery of
 
         self._init_gpu_boundary_info(gpu_dom)
 
-        # Bootstrap: prev_dt=0 on first call → plain Euler step
-        if not hasattr(self, '_ader2_prev_dt'):
-            self._ader2_prev_dt = 0.0
-        prev_dt = self._ader2_prev_dt
+        # 0.0 on the first call: a plain Euler step
+        prev_dt = self._ader2_predictor_dt(yieldstep, finaltime)
 
         def _eval_boundaries():
             if self._gpu_all_on_gpu:
@@ -7287,7 +7304,7 @@ A sediment fraction is a tracer -- so it is transported by the machinery of
 
         # --- Step 4: Allreduce + yieldstep/finaltime clip ---
         self.update_timestep(yieldstep, finaltime)
-        self._ader2_prev_dt = self.timestep
+        self._ader2_record_cfl_dt()
 
         # --- Step 5: update Q^{n+1} = Q^n + timestep * R (no restore needed) ---
         update_conserved_quantities_gpu(gpu_dom, self.timestep)
@@ -7375,17 +7392,16 @@ A sediment fraction is a tracer -- so it is transported by the machinery of
         max_timestep = self._get_max_timestep_to_output_times(yieldstep, finaltime)
 
 
-        if not hasattr(self, '_ader2_prev_dt'):
-            self._ader2_prev_dt = 0.0
-
-        self.timestep = evolve_one_ader2_step_gpu(gpu_dom, max_timestep, 1, self._ader2_prev_dt)
-        self._ader2_prev_dt = self.timestep
+        self.timestep = evolve_one_ader2_step_gpu(gpu_dom, max_timestep, 1,
+                                                  self._ader2_predictor_dt(yieldstep, finaltime))
 
         # Do NOT advance relative_time here — the evolve loop does it after
         # apply_fractional_steps(); see _evolve_one_euler_step_c for why.
         # Record the CFL-constrained step (pre yield/final cap), matching legacy
         # update_timestep(), rather than the yield-limited step actually taken.
+        # It is also the next predictor's step (_ader2_predictor_dt).
         cfl_dt = gpu_dom.recorded_flux_timestep
+        self._ader2_cfl_dt = cfl_dt
         self.recorded_max_timestep = max(cfl_dt, self.recorded_max_timestep)
         self.recorded_min_timestep = min(cfl_dt, self.recorded_min_timestep)
 
