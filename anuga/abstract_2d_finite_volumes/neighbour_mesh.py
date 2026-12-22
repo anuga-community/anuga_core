@@ -77,7 +77,7 @@ class Mesh(General_mesh):
                  boundary=None,
                  tagged_elements=None,
                  geo_reference=None,
-                 use_inscribed_circle=False,
+                 use_inscribed_circle=None,
                  triangle_neighbours=None,
                  triangle_neighbour_edges=None,
                  verbose=False):

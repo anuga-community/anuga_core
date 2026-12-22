@@ -507,6 +507,33 @@ class Test_General_Mesh(unittest.TestCase):
 
 ################################################################################
 
+class Test_General_Mesh_radii(unittest.TestCase):
+    """Cell radius for the CFL time step (#548): the default takes, per
+    triangle, the smaller of the inscribed-circle radius and the centroid to
+    nearest-edge-midpoint distance, since neither is always the smaller."""
+
+    # thin right-angled triangle (narrow channel cell): old radius 0.836, inscribed 0.192
+    # flat obtuse triangle: old radius 0.0333, inscribed 0.0500
+    points = [[0.0, 0.0], [5.0, 0.0], [0.0, 0.4], [10.0, 0.0], [5.0, 0.1]]
+    triangles = [[0, 1, 2], [0, 3, 4]]
+
+    def radii(self, **kw):
+        return General_mesh(num.array(self.points), num.array(self.triangles), **kw).radii
+
+    def test_old_and_inscribed(self):
+        old = self.radii(use_inscribed_circle=False)
+        ins = self.radii(use_inscribed_circle=True)
+        num.testing.assert_allclose(old, [0.8359957, 1.0 / 30], rtol=1e-6)
+        num.testing.assert_allclose(ins, [0.1920128, 0.0499950], rtol=1e-6)
+
+    def test_default_is_the_smaller(self):
+        num.testing.assert_allclose(self.radii(), [0.1920128, 1.0 / 30], rtol=1e-6)
+
+    def test_domain_default(self):
+        domain = Domain(num.array(self.points), num.array(self.triangles))
+        num.testing.assert_allclose(domain.radii, [0.1920128, 1.0 / 30], rtol=1e-6)
+
+
 class Test_General_Mesh_extra(unittest.TestCase):
     """Tests for uncovered General_mesh methods."""
 

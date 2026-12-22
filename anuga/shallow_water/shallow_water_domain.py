@@ -588,7 +588,7 @@ class Domain(Generic_Domain):
                  boundary: dict | None = None,
                  tagged_elements: dict | None = None,
                  geo_reference=None,
-                 use_inscribed_circle: bool = False,
+                 use_inscribed_circle: bool | None = None,
                  mesh_filename: str | None = None,
                  use_cache: bool = False,
                  verbose: bool = False,
