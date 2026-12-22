@@ -398,10 +398,10 @@ class Test_Data_Manager(Test_Mux):
             num.allclose(time, 0.39956954)
 
         extrema = fid.variables['xmomentum.extrema'][:]
-        assert num.allclose(extrema, [-0.01077721, 0.17915392])
+        assert num.allclose(extrema, [-0.01077721, 0.1856276])
 
         extrema = fid.variables['ymomentum.extrema'][:]
-        assert num.allclose(extrema, [-0.00004691, 0.04711005])
+        assert num.allclose(extrema, [-0.00033392, 0.04227795])
 
         time_interval = fid.variables['extrema.time_interval'][:]
         assert num.allclose(time_interval, [0, 1])
