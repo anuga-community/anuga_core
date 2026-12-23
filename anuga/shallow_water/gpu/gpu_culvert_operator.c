@@ -730,6 +730,7 @@ void gpu_culverts_finalize_all(struct gpu_domain *GD) {
     free(CO->culvert_group);      CO->culvert_group = NULL;
     free(CO->group_pass_start);   CO->group_pass_start = NULL;
     free(CO->pass_start);         CO->pass_start = NULL;
+    free(CO->own_overlap_pos);    CO->own_overlap_pos = NULL;
     CO->num_groups = 0;
     free(CO->scratch_tr_hold); CO->scratch_tr_hold = NULL;
     free(CO->scratch_tr_T);    CO->scratch_tr_T = NULL;
@@ -812,13 +813,14 @@ static int culvert_build_schedule(struct culvert_operators *CO, anuga_int N) {
     CO->group_pass_start = (int*)malloc((size_t)(nc + 1) * sizeof(int));
     CO->pass_start = (int*)malloc((size_t)(ne + 1) * sizeof(int));
     CO->scratch_slot_order = (int*)malloc((size_t)ne * sizeof(int));
+    CO->own_overlap_pos = (int*)malloc((size_t)ne * sizeof(int));
     int *beg = (int*)calloc(ne, sizeof(int));
     int *end = (int*)calloc(ne, sizeof(int));
     int *scope = (int*)malloc((size_t)ne * sizeof(int));
     int *pass = (int*)malloc((size_t)ne * sizeof(int));
 
     if (CO->culvert_group && CO->group_pass_start && CO->pass_start &&
-        CO->scratch_slot_order && beg && end && scope && pass) {
+        CO->scratch_slot_order && CO->own_overlap_pos && beg && end && scope && pass) {
         // A culvert's two inlets are contiguous in the flattened arrays.
         for (int c = 0; c < nc; c++) {
             beg[c] = sst[2 * c];
@@ -850,6 +852,21 @@ static int culvert_build_schedule(struct culvert_operators *CO, anuga_int N) {
             CO->group_pass_start[ng] = npass;
             CO->pass_start[npass] = nslot;
             CO->num_groups = ng;
+
+            // A local culvert shares triangles with no other culvert of its
+            // group, so its slots are in different passes only if its own two
+            // ends share one.
+            for (int s = 0; s < ne; s++) {
+                int own = CO->indices[s / 2].is_local && pass[s] != pass[s ^ 1];
+                CO->own_overlap_pos[s] = own ? 0 : -1;
+            }
+            for (int q = 0; q < nslot; q++) {
+                int s = CO->scratch_slot_order[q];
+                if (CO->own_overlap_pos[s] >= 0) {
+                    int c = s / 2;
+                    CO->own_overlap_pos[2 * c + (pass[s] > pass[s ^ 1])] = q;
+                }
+            }
             rc = 0;
         }
     }
@@ -1342,6 +1359,24 @@ static void gpu_culvert_scatter(struct gpu_domain *GD,
     int *sst = CO->scratch_slot_start;
     int *scn = CO->scratch_slot_count;
     int *sord = CO->scratch_slot_order;
+
+    // Where a culvert's own ends share a triangle, write the inflow end first,
+    // as legacy mode does. The flow can reverse, so this is checked every step.
+    int reordered = 0;
+    for (int c = 0; c < nc; c++) {
+        const int q0 = CO->own_overlap_pos[2 * c], q1 = CO->own_overlap_pos[2 * c + 1];
+        if (CO->culvert_group[c] != group || q0 < 0) continue;
+        int inflow = 2 * c + transfers[c].inflow_idx;
+        if (sord[q0] != inflow) {
+            sord[q0] = inflow;
+            sord[q1] = inflow ^ 1;
+            reordered = 1;
+        }
+    }
+    if (reordered) {
+        #pragma omp target update to(sord[0:ne])
+    }
+
     const int pass0 = CO->group_pass_start[group];
     const int pass1 = CO->group_pass_start[group + 1];
     double * restrict stage_c = GD->D.stage_centroid_values;

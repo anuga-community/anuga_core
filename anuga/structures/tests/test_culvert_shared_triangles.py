@@ -56,6 +56,7 @@ def run_all():
         for mode in ('legacy', 'unified'):
             d, ops = closed_box(case, mode)
             v0, m0 = d.get_water_volume(), d.get_tracer_mass('dye')
+            # The flow has to reverse for the order of a culvert's own ends to matter
             for _ in d.evolve(yieldstep=10.0, finaltime=20.0):
                 pass
             moved[mode] = sum(o.accumulated_flow for o in ops)
@@ -82,7 +83,7 @@ def test_water_and_dye_are_conserved(results, case):
     assert abs(dye) < 1.0e-10
 
 
-@pytest.mark.parametrize('case', [c for c in CASES if c != 'both_ends'])
+@pytest.mark.parametrize('case', list(CASES))
 def test_flow_matches_legacy(results, case):
     _, _, moved, legacy = results[case]
     assert abs(moved - legacy) < 1.0e-6 * legacy
