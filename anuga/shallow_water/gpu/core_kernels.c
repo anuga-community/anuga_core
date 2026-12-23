@@ -3550,6 +3550,7 @@ double core_compute_fluxes_central(struct domain *D, int substep_count, int time
     anuga_int n = D->number_of_elements;
     double g = D->g;
     double epsilon = D->epsilon;
+    const double step_wall_dt = D->step_wall_dt;
     anuga_int low_froude = D->low_froude;
 
     // Extract array pointers
@@ -3874,7 +3875,10 @@ double core_compute_fluxes_central(struct domain *D, int substep_count, int time
 
             // Pressure gradient (gravity) terms
             double pressuregrad_work = length * (-g * 0.5 * (h_left * h_left - hle * hle
-                                       - (hle + hc) * (zl - zc)) + pressure_flux);
+                                       - (hle + hc) * (zl - zc)) + pressure_flux
+                                       + gpu_step_face_wall(hle, zl, z_half, ql[1], ql[2],
+                                                            n1, n2, g, epsilon, h_right,
+                                                            step_wall_dt, radii[k]));
             xmom_eu[k] -= normals[ki2] * pressuregrad_work;
             ymom_eu[k] -= normals[ki2 + 1] * pressuregrad_work;
 
@@ -3964,7 +3968,8 @@ double core_compute_fluxes_central(struct domain *D, int substep_count, int time
 // pf_len = length * pressure_flux.  It also performs the min-dt and
 // boundary-flux reductions the cell-based kernel does.
 //
-// Kernel B (core_flux_apply_and_update) is CELL-LOCAL: it gathers the three
+// Kernel B (core_flux_apply_and_update) is CELL-LOCAL, except that the
+// step-face damping reads the neighbour's edge stage: it gathers the three
 // slot records (own sign for owned slots, negated for the neighbour's),
 // assembles the one-sided pressure-gradient terms, normalizes by area, and
 // -- because it is cell-local -- finishes the whole step in the same launch
@@ -4121,6 +4126,9 @@ void core_flux_apply_and_update(struct domain *D, double timestep,
     anuga_int n = D->number_of_elements;
     double g = D->g;
     double minimum_allowed_height = D->minimum_allowed_height;
+    const double epsilon = D->epsilon;
+    const double step_wall_dt = D->step_wall_dt;
+    anuga_geom_t * restrict radii = D->radii;
     double seven_thirds = ANUGA_SEVEN_THIRDS;
 
     double * restrict stage_cv = D->stage_centroid_values;
@@ -4135,6 +4143,8 @@ void core_flux_apply_and_update(struct domain *D, double timestep,
     const double * restrict vcos_cv = D->voellmy_cos_centroid_values;
 
     double * restrict stage_ev = D->stage_edge_values;
+    double * restrict xmom_ev = D->xmom_edge_values;
+    double * restrict ymom_ev = D->ymom_edge_values;
     double * restrict height_ev = D->height_edge_values;
 
     double * restrict stage_siu = D->stage_semi_implicit_update;
@@ -4186,10 +4196,18 @@ void core_flux_apply_and_update(struct domain *D, double timestep,
             const double zl = stage_ev[p] - hle;
             const double length = edgelengths[p];
             const double h_side = fmax(hle + zl - z_half, 0.0);
+            // The neighbour's depth above the face. A boundary edge takes its
+            // bed from this cell, so it is never a step and this is not used.
+            const double h_other = (nbr >= 0)
+                ? fmax(stage_ev[3 * nbr + neighbour_edges[p]] - z_half, 0.0) : 0.0;
 
             const double pg = pf_len
                 - length * g * 0.5 * (h_side * h_side - hle * hle
-                                      - (hle + hc) * (zl - zc));
+                                      - (hle + hc) * (zl - zc))
+                + length * gpu_step_face_wall(hle, zl, z_half, xmom_ev[p], ymom_ev[p],
+                                              normals[2 * p], normals[2 * p + 1],
+                                              g, epsilon, h_other,
+                                              step_wall_dt, radii[k]);
             eu_xmom -= normals[2 * p] * pg;
             eu_ymom -= normals[2 * p + 1] * pg;
         }
@@ -4518,6 +4536,7 @@ double core_compute_fluxes_scatter_on(struct domain *D, int substep_count,
     anuga_int n = D->number_of_elements;
     double g = D->g;
     double epsilon = D->epsilon;
+    const double step_wall_dt = D->step_wall_dt;
     anuga_int low_froude = D->low_froude;
 
     double * restrict stage_ev = D->stage_edge_values;
@@ -4617,7 +4636,10 @@ double core_compute_fluxes_scatter_on(struct domain *D, int substep_count,
             const double zc = bed_cv[k];
             const double pg = pf_len
                 - length * g * 0.5 * (h_left * h_left - hle * hle
-                                      - (hle + hc) * (zl - zc));
+                                      - (hle + hc) * (zl - zc))
+                + length * gpu_step_face_wall(hle, zl, z_half, ql[1], ql[2],
+                                              n1, n2, g, epsilon, h_right,
+                                              step_wall_dt, radii[k]);
             const double ia = 1.0 / areas[k];
             const double ds = F0 * ia;
             const double dx = (F1 - n1 * pg) * ia;
@@ -4640,7 +4662,10 @@ double core_compute_fluxes_scatter_on(struct domain *D, int substep_count,
             const double zc_n = bed_cv[nbr];
             const double pg = pf_len
                 - length * g * 0.5 * (h_right * h_right - hre * hre
-                                      - (hre + hc_n) * (zr - zc_n));
+                                      - (hre + hc_n) * (zr - zc_n))
+                + length * gpu_step_face_wall(hre, zr, z_half, qr[1], qr[2],
+                                              -n1, -n2, g, epsilon, h_left,
+                                              step_wall_dt, radii[nbr]);
             const double ia = 1.0 / areas[nbr];
             const double ds = -F0 * ia;
             const double dx = (-F1 - (-n1) * pg) * ia;

@@ -700,6 +700,7 @@ double gpu_evolve_one_ader2_step(struct gpu_domain *GD, double max_timestep, int
         }
         timestep = GD->fixed_flux_timestep;
         GD->recorded_flux_timestep = GD->fixed_flux_timestep;
+        GD->D.step_wall_dt = GD->recorded_flux_timestep;
         if (timestep > max_timestep) timestep = max_timestep;
     } else {
         if (GD->nprocs > 1) {
@@ -711,6 +712,7 @@ double gpu_evolve_one_ader2_step(struct gpu_domain *GD, double max_timestep, int
         // CFL constraint before the yieldstep/finaltime cap (for recorded stats)
         GD->recorded_flux_timestep =
             (timestep < GD->evolve_max_timestep) ? timestep : GD->evolve_max_timestep;
+        GD->D.step_wall_dt = GD->recorded_flux_timestep;
         if (timestep > max_timestep) timestep = max_timestep;
     }
 
@@ -776,6 +778,7 @@ double gpu_evolve_one_euler_step(struct gpu_domain *GD, double max_timestep, int
         }
         timestep = GD->fixed_flux_timestep;
         GD->recorded_flux_timestep = GD->fixed_flux_timestep;
+        GD->D.step_wall_dt = GD->recorded_flux_timestep;
         if (timestep > max_timestep) timestep = max_timestep;
     } else {
         if (GD->nprocs > 1) {
@@ -787,6 +790,7 @@ double gpu_evolve_one_euler_step(struct gpu_domain *GD, double max_timestep, int
         // CFL constraint before the yieldstep/finaltime cap (for recorded stats)
         GD->recorded_flux_timestep =
             (timestep < GD->evolve_max_timestep) ? timestep : GD->evolve_max_timestep;
+        GD->D.step_wall_dt = GD->recorded_flux_timestep;
         if (timestep > max_timestep) timestep = max_timestep;
     }
 
@@ -868,6 +872,7 @@ double gpu_evolve_one_rk2_step(struct gpu_domain *GD, double max_timestep, int a
         }
         timestep = GD->fixed_flux_timestep;
         GD->recorded_flux_timestep = GD->fixed_flux_timestep;
+        GD->D.step_wall_dt = GD->recorded_flux_timestep;
         if (timestep > max_timestep) {
             timestep = max_timestep;
         }
@@ -884,6 +889,7 @@ double gpu_evolve_one_rk2_step(struct gpu_domain *GD, double max_timestep, int a
         // CFL constraint before the yieldstep/finaltime cap (for recorded stats)
         GD->recorded_flux_timestep =
             (timestep < GD->evolve_max_timestep) ? timestep : GD->evolve_max_timestep;
+        GD->D.step_wall_dt = GD->recorded_flux_timestep;
         if (timestep > max_timestep) {
             timestep = max_timestep;
         }
@@ -998,6 +1004,7 @@ double gpu_evolve_one_rk3_step(struct gpu_domain *GD, double max_timestep, int a
         }
         timestep = GD->fixed_flux_timestep;
         GD->recorded_flux_timestep = GD->fixed_flux_timestep;
+        GD->D.step_wall_dt = GD->recorded_flux_timestep;
         if (timestep > max_timestep) timestep = max_timestep;
     } else {
         if (GD->nprocs > 1) {
@@ -1009,6 +1016,7 @@ double gpu_evolve_one_rk3_step(struct gpu_domain *GD, double max_timestep, int a
         // CFL constraint before the yieldstep/finaltime cap (for recorded stats)
         GD->recorded_flux_timestep =
             (timestep < GD->evolve_max_timestep) ? timestep : GD->evolve_max_timestep;
+        GD->D.step_wall_dt = GD->recorded_flux_timestep;
         if (timestep > max_timestep) timestep = max_timestep;
     }
 

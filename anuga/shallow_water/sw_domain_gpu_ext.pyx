@@ -39,6 +39,7 @@ cdef extern from "gpu_domain.h" nogil:
         double minimum_allowed_height
         double maximum_allowed_speed
         double evolve_max_timestep
+        double step_wall_dt
         int64_t low_froude
         int64_t reconstruct_edge_bed
         int64_t num_owned_edges
@@ -772,6 +773,7 @@ cdef void get_domain_pointers(gpu_domain *GD, object domain_object):
     D.minimum_allowed_height = domain_object.minimum_allowed_height
     D.maximum_allowed_speed = domain_object.maximum_allowed_speed
     D.evolve_max_timestep = domain_object.evolve_max_timestep
+    D.step_wall_dt = getattr(domain_object, '_step_wall_dt', 0.0)
 
     # Copy CFL and evolve_max_timestep to GPU domain struct (used by C RK2 loop)
     GD.CFL = domain_object.CFL
@@ -2672,6 +2674,14 @@ def compute_water_volume_gpu(GPUDomain gpu_dom):
         Local water volume (m^3)
     """
     return gpu_compute_water_volume(&gpu_dom.GD)
+
+
+def set_step_wall_dt_gpu(GPUDomain gpu_dom, double dt):
+    """Set the time step that gates the step-face damping.
+
+    For the Python-driven step loops; the C loops set it themselves.
+    """
+    gpu_dom.GD.D.step_wall_dt = dt
 
 
 def refresh_scalar_parameters_gpu(GPUDomain gpu_dom, object domain_object):

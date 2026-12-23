@@ -368,6 +368,65 @@ static inline void gpu_flux_function_central(
     }
 }
 
+// Damping of the normal momentum a cell carries into a bank: a step face
+// with no water above it on the far side (issue #548).
+//
+// Where the bed at an edge (z_half) is above this cell's own edge bed (zl),
+// the part of the cell's edge water column below z_half meets a wall. The
+// hydrostatic terms give that wall its static force but no damping, unlike a
+// Reflective boundary, whose mirrored state gets the central-upwind
+// dissipation c h u_n from the flux function. Without it an explicit step
+// amplifies cross-flow between banks two or three cells apart, in still or
+// flowing water, once the cell's Courant number passes about 0.5: at
+// DE_ader2's default CFL of 1 a 1e-8 m disturbance blew up within 40 s.
+//
+// This adds that dissipation, c h u_n with c = sqrt(g h), only where it is
+// needed. The weight is the product of
+//   * blocked face: (theta - 0.9) / 0.1 with theta = (z_half - zl) / hle,
+//     clipped to [0, 1];
+//   * bank: fades out as the far side's depth above the face, h_other, goes
+//     from 0 to 0.1 hle, so a thin film on the bank still counts. At a
+//     riverwall z_half is the crest, so water standing below the crest on the
+//     far side leaves it a wall;
+//   * explicit step near its limit: the gravity-wave Courant number
+//     c dt / radius, from 0 at 0.5 to 1 at 0.7. This is what separates a
+//     channel cell that goes unstable from a thin wetting front climbing a
+//     staircase bed, which has a small Courant number and which damping
+//     would delay (#570 had no such factor and moved four validation cases);
+//   * subcritical: 1 - |u_n| / c.
+// A gate on the speed instead fails: any flow along the channel, or a large
+// enough disturbance, switches the damping off and the instability returns.
+// It is not scaled by the low-Froude factor: the wall must stay dissipative.
+//
+// dt is D->step_wall_dt, the previous step's global CFL time step before the
+// cut to an output time (0, so no damping, on the first step): the same on
+// every MPI rank and independent of the yields.
+//
+// Returns the force along the outward normal (n1, n2) per unit edge length,
+// with the sign of the pressure-gradient work it is added to. Zero at rest,
+// so the scheme stays well balanced.
+#define STEP_WALL_COURANT_0 0.5
+#define STEP_WALL_COURANT_1 0.7
+static inline double gpu_step_face_wall(double hle, double zl, double z_half,
+                                        double uh, double vh,
+                                        double n1, double n2,
+                                        double g, double epsilon,
+                                        double h_other,
+                                        double dt, double radius) {
+    if (!(hle > epsilon) || !(z_half > zl)) return 0.0;
+    double w = fmin(1.0, ((z_half - zl) / hle - 0.9) * 10.0);
+    if (!(w > 0.0)) return 0.0;
+    double c = sqrt(g * hle);
+    double courant = (c * dt / radius - STEP_WALL_COURANT_0)
+                     / (STEP_WALL_COURANT_1 - STEP_WALL_COURANT_0);
+    if (!(courant > 0.0)) return 0.0;
+    double qn = n1 * uh + n2 * vh;
+    w *= fmin(1.0, courant);
+    w *= fmax(0.0, 1.0 - h_other / (0.1 * hle));
+    w *= fmax(0.0, 1.0 - fabs(qn) / (hle * c));
+    return w * c * qn;
+}
+
 // ============================================================================
 // Riverwall/Weir Helper Functions (device code)
 // ============================================================================
