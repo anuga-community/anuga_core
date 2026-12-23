@@ -682,9 +682,10 @@ void gpu_culverts_finalize_all(struct gpu_domain *GD) {
         double *ny = CO->scratch_slot_ymom;
         int *sst = CO->scratch_slot_start;
         int *scn = CO->scratch_slot_count;
+        int *sord = CO->scratch_slot_order;
 
         if (ne > 0) {
-            #pragma omp target exit data map(delete: eid[0:ne], sst[0:ne], scn[0:ne], \
+            #pragma omp target exit data map(delete: eid[0:ne], sst[0:ne], scn[0:ne], sord[0:ne], \
                 ss[0:ne], sx[0:ne], sy[0:ne], se[0:ne], \
                 as[0:ne], ad[0:ne], ax[0:ne], ay[0:ne], \
                 nd[0:ne], nx[0:ne], ny[0:ne])
@@ -725,6 +726,11 @@ void gpu_culverts_finalize_all(struct gpu_domain *GD) {
     if (CO->scratch_inlet_areas) { free(CO->scratch_inlet_areas); CO->scratch_inlet_areas = NULL; }
     if (CO->scratch_slot_start) { free(CO->scratch_slot_start); CO->scratch_slot_start = NULL; }
     if (CO->scratch_slot_count) { free(CO->scratch_slot_count); CO->scratch_slot_count = NULL; }
+    free(CO->scratch_slot_order); CO->scratch_slot_order = NULL;
+    free(CO->culvert_group);      CO->culvert_group = NULL;
+    free(CO->group_pass_start);   CO->group_pass_start = NULL;
+    free(CO->pass_start);         CO->pass_start = NULL;
+    CO->num_groups = 0;
     free(CO->scratch_tr_hold); CO->scratch_tr_hold = NULL;
     free(CO->scratch_tr_T);    CO->scratch_tr_T = NULL;
     free(CO->scratch_tr_G);    CO->scratch_tr_G = NULL;
@@ -744,6 +750,111 @@ void gpu_culverts_finalize_all(struct gpu_domain *GD) {
     CO->num_culverts = 0;
     CO->capacity = 0;
     CO->initialized = 0;
+}
+
+// ============================================================================
+// Ordering of culverts that share triangles (issue #581)
+// ============================================================================
+
+// Give each item the first turn after every earlier item that is in the same
+// scope and holds one of its triangles, so items that share are applied in the
+// order they were created, as mode 1 does. Item m holds tri[beg[m] .. end[m]-1].
+// Items with turn >= 0 on entry keep it and count as earlier. scope may be NULL
+// (one scope). Returns the number of turns, or -1 if out of memory.
+static int culvert_turns(int nitems, const int *beg, const int *end,
+                         const int *tri, int nt, anuga_int N,
+                         const int *scope, int *turn) {
+    // Per triangle, a linked list of the items seen so far that hold it.
+    int *head = (int*)malloc((size_t)(N > 0 ? N : 1) * sizeof(int));
+    int *next = (int*)malloc((size_t)(nt > 0 ? nt : 1) * sizeof(int));
+    int *owner = (int*)malloc((size_t)(nt > 0 ? nt : 1) * sizeof(int));
+    int nturn = -1;
+    if (head && next && owner) {
+        for (anuga_int i = 0; i < N; i++) head[i] = -1;
+        nturn = 0;
+        // Items with a fixed turn first, then the rest in order.
+        for (int round = 0; round < 2; round++) {
+            for (int m = 0; m < nitems; m++) {
+                if ((turn[m] >= 0) != (round == 0)) continue;
+                if (round == 1) {
+                    int t = 0;
+                    for (int j = beg[m]; j < end[m]; j++) {
+                        for (int e = head[tri[j]]; e >= 0; e = next[e]) {
+                            int o = owner[e];
+                            if ((!scope || scope[o] == scope[m]) && turn[o] >= t) t = turn[o] + 1;
+                        }
+                    }
+                    turn[m] = t;
+                }
+                if (turn[m] + 1 > nturn) nturn = turn[m] + 1;
+                for (int j = beg[m]; j < end[m]; j++) {
+                    owner[j] = m;
+                    next[j] = head[tri[j]];
+                    head[tri[j]] = j;
+                }
+            }
+        }
+    }
+    free(head); free(next); free(owner);
+    return nturn;
+}
+
+// Split the culverts into groups and each group's inlets into passes, so that
+// no two inlets of a pass hold the same triangle. Cross-rank culverts all stay
+// in group 0: every rank then does its MPI exchange once, in its first group.
+// Returns 0, or -1 if out of memory.
+static int culvert_build_schedule(struct culvert_operators *CO, anuga_int N) {
+    int nc = CO->num_culverts, ne = 2 * nc, nt = CO->total_inlet_triangles;
+    const int *sst = CO->scratch_slot_start, *scn = CO->scratch_slot_count;
+    int rc = -1;
+
+    CO->culvert_group = (int*)malloc((size_t)nc * sizeof(int));
+    CO->group_pass_start = (int*)malloc((size_t)(nc + 1) * sizeof(int));
+    CO->pass_start = (int*)malloc((size_t)(ne + 1) * sizeof(int));
+    CO->scratch_slot_order = (int*)malloc((size_t)ne * sizeof(int));
+    int *beg = (int*)calloc(ne, sizeof(int));
+    int *end = (int*)calloc(ne, sizeof(int));
+    int *scope = (int*)malloc((size_t)ne * sizeof(int));
+    int *pass = (int*)malloc((size_t)ne * sizeof(int));
+
+    if (CO->culvert_group && CO->group_pass_start && CO->pass_start &&
+        CO->scratch_slot_order && beg && end && scope && pass) {
+        // A culvert's two inlets are contiguous in the flattened arrays.
+        for (int c = 0; c < nc; c++) {
+            beg[c] = sst[2 * c];
+            end[c] = sst[2 * c + 1] + scn[2 * c + 1];
+            CO->culvert_group[c] = CO->indices[c].is_local ? -1 : 0;
+        }
+        int ng = culvert_turns(nc, beg, end, CO->scratch_inlet_indices, nt, N,
+                               NULL, CO->culvert_group);
+        for (int s = 0; s < ne; s++) {
+            beg[s] = sst[s];
+            end[s] = sst[s] + scn[s];
+            scope[s] = CO->culvert_group[s / 2];
+            pass[s] = -1;
+        }
+        int np = ng < 0 ? -1 : culvert_turns(ne, beg, end, CO->scratch_inlet_indices,
+                                             nt, N, scope, pass);
+        if (ng > 0 && np > 0) {
+            int nslot = 0, npass = 0;
+            for (int g = 0; g < ng; g++) {
+                CO->group_pass_start[g] = npass;
+                for (int p = 0; p < np; p++) {
+                    int first = nslot;
+                    for (int s = 0; s < ne; s++) {
+                        if (scope[s] == g && pass[s] == p) CO->scratch_slot_order[nslot++] = s;
+                    }
+                    if (nslot > first) CO->pass_start[npass++] = first;
+                }
+            }
+            CO->group_pass_start[ng] = npass;
+            CO->pass_start[npass] = nslot;
+            CO->num_groups = ng;
+            rc = 0;
+        }
+    }
+    free(beg); free(end); free(scope); free(pass);
+    return rc;
 }
 
 // ============================================================================
@@ -838,6 +949,11 @@ int gpu_culverts_map(struct gpu_domain *GD) {
         }
     }
 
+    if (culvert_build_schedule(CO, GD->D.number_of_elements) != 0) {
+        gpu_set_error(GD, "gpu_culverts_map: could not allocate the ordering of %d culverts", nc);
+        return -1;
+    }
+
     // --- Map everything to the device ONCE ---
     int *eid = CO->scratch_enquiry_indices;
     double *ss = CO->scratch_stage;
@@ -853,7 +969,8 @@ int gpu_culverts_map(struct gpu_domain *GD) {
     double *ny = CO->scratch_slot_ymom;
     int *sst = CO->scratch_slot_start;
     int *scn = CO->scratch_slot_count;
-    #pragma omp target enter data map(to: eid[0:ne], sst[0:ne], scn[0:ne]) \
+    int *sord = CO->scratch_slot_order;
+    #pragma omp target enter data map(to: eid[0:ne], sst[0:ne], scn[0:ne], sord[0:ne]) \
         map(alloc: ss[0:ne], sx[0:ne], sy[0:ne], se[0:ne], \
                    as[0:ne], ad[0:ne], ax[0:ne], ay[0:ne], \
                    nd[0:ne], nx[0:ne], ny[0:ne])
@@ -1173,8 +1290,10 @@ static int culvert_tracer_scratch(struct gpu_domain *GD, int ns) {
     return 0;
 }
 
+// Write back the culverts of one group. Inlets that share a triangle are in
+// different passes, so no two inlets of a parallel loop touch the same cell.
 static void gpu_culvert_scatter(struct gpu_domain *GD,
-                                struct culvert_transfer *transfers) {
+                                struct culvert_transfer *transfers, int group) {
     struct culvert_operators *CO = &GD->culvert_ops;
     int nc = CO->num_culverts;
     int nt = CO->total_inlet_triangles;
@@ -1195,6 +1314,7 @@ static void gpu_culvert_scatter(struct gpu_domain *GD,
     double *nx = CO->scratch_slot_xmom;
     double *ny = CO->scratch_slot_ymom;
     for (int c = 0; c < nc; c++) {
+        if (CO->culvert_group[c] != group) continue;
         struct culvert_transfer *t = &transfers[c];
         for (int inlet = 0; inlet < 2; inlet++) {
             int s = 2 * c + inlet;
@@ -1221,6 +1341,9 @@ static void gpu_culvert_scatter(struct gpu_domain *GD,
     int *si = CO->scratch_inlet_indices;
     int *sst = CO->scratch_slot_start;
     int *scn = CO->scratch_slot_count;
+    int *sord = CO->scratch_slot_order;
+    const int pass0 = CO->group_pass_start[group];
+    const int pass1 = CO->group_pass_start[group + 1];
     double * restrict stage_c = GD->D.stage_centroid_values;
     double * restrict xmom_c = GD->D.xmom_centroid_values;
     double * restrict ymom_c = GD->D.ymom_centroid_values;
@@ -1237,73 +1360,89 @@ static void gpu_culvert_scatter(struct gpu_domain *GD,
     int carry = (ns_tr > 0 && GD->D.tracer_conserved_values != NULL);
     if (carry && culvert_tracer_scratch(GD, (int)ns_tr) != 0) carry = 0;
     double *hold = CO->scratch_tr_hold;
-    if (carry) {
-        #ifdef CPU_ONLY_MODE
-        #pragma omp parallel for
-        #else
-        #pragma omp target teams distribute parallel for
-        #endif
-        for (int j = 0; j < nt; j++) {
-            int i = si[j];
-            double dj = stage_c[i] - bed_c[i];
-            hold[j] = dj > 0.0 ? dj : 0.0;
-        }
-    }
+    const anuga_int ns = ns_tr, N = N_tr;
+    const double hmin = GD->D.minimum_allowed_height;
+    double * restrict t_cons = GD->D.tracer_conserved_values;
+    double * restrict t_cv = GD->D.tracer_centroid_values;
+    double *tT = CO->scratch_tr_T;
+    double *tG = CO->scratch_tr_G;
+    double *tc = CO->scratch_tr_c;
 
-    #ifdef CPU_ONLY_MODE
-    #pragma omp parallel for
-    #else
-    #pragma omp target teams distribute parallel for
-    #endif
-    for (int s = 0; s < ne; s++) {
-        culvert_level_inlet_surface(si + sst[s], sa + sst[s], scn[s],
-                                    nd[s], nx[s], ny[s],
-                                    stage_c, bed_c, xmom_c, ymom_c);
-    }
+    for (int p = pass0; p < pass1; p++) {
+        const int k0 = CO->pass_start[p], k1 = CO->pass_start[p + 1];
 
-    if (carry) {
-        // Cells that lost water keep their concentration; sum the tracer they
-        // gave up and the water gained, per inlet (one thread per inlet).
-        const anuga_int ns = ns_tr, N = N_tr;
-        const double hmin = GD->D.minimum_allowed_height;
-        double * restrict t_cons = GD->D.tracer_conserved_values;
-        double * restrict t_cv = GD->D.tracer_centroid_values;
-        double *tT = CO->scratch_tr_T;
-        double *tG = CO->scratch_tr_G;
-        double *tc = CO->scratch_tr_c;
-        #ifdef CPU_ONLY_MODE
-        #pragma omp parallel for
-        #else
-        #pragma omp target teams distribute parallel for
-        #endif
-        for (int s = 0; s < ne; s++) {
-            double g = 0.0;
-            for (anuga_int k = 0; k < ns; k++) tT[s * ns + k] = 0.0;
-            for (int j = sst[s]; j < sst[s] + scn[s]; j++) {
-                int i = si[j];
-                double hn = stage_c[i] - bed_c[i];
-                if (hn < 0.0) hn = 0.0;
-                double dh = hn - hold[j];
-                if (dh < 0.0) {
-                    double keep = hold[j] > 0.0 ? hn / hold[j] : 0.0;
-                    double inv_h = hn > hmin ? 1.0 / hn : 0.0;
-                    for (anuga_int k = 0; k < ns; k++) {
-                        double mo = t_cons[k * N + i];
-                        double mn = mo * keep;
-                        tT[s * ns + k] += (mo - mn) * sa[j];
-                        t_cons[k * N + i] = mn;
-                        t_cv[k * N + i] = mn * inv_h;
-                    }
-                } else if (dh > 0.0) {
-                    g += dh * sa[j];
+        if (carry) {
+            #ifdef CPU_ONLY_MODE
+            #pragma omp parallel for
+            #else
+            #pragma omp target teams distribute parallel for
+            #endif
+            for (int q = k0; q < k1; q++) {
+                int s = sord[q];
+                for (int j = sst[s]; j < sst[s] + scn[s]; j++) {
+                    int i = si[j];
+                    double dj = stage_c[i] - bed_c[i];
+                    hold[j] = dj > 0.0 ? dj : 0.0;
                 }
             }
-            tG[s] = g;
         }
+
+        #ifdef CPU_ONLY_MODE
+        #pragma omp parallel for
+        #else
+        #pragma omp target teams distribute parallel for
+        #endif
+        for (int q = k0; q < k1; q++) {
+            int s = sord[q];
+            culvert_level_inlet_surface(si + sst[s], sa + sst[s], scn[s],
+                                        nd[s], nx[s], ny[s],
+                                        stage_c, bed_c, xmom_c, ymom_c);
+        }
+
+        if (carry) {
+            // Cells that lost water keep their concentration; sum the tracer they
+            // gave up and the water gained, per inlet (one thread per inlet).
+            // hold[j] becomes the depth this inlet added to the cell.
+            #ifdef CPU_ONLY_MODE
+            #pragma omp parallel for
+            #else
+            #pragma omp target teams distribute parallel for
+            #endif
+            for (int q = k0; q < k1; q++) {
+                int s = sord[q];
+                double g = 0.0;
+                for (anuga_int k = 0; k < ns; k++) tT[s * ns + k] = 0.0;
+                for (int j = sst[s]; j < sst[s] + scn[s]; j++) {
+                    int i = si[j];
+                    double hn = stage_c[i] - bed_c[i];
+                    if (hn < 0.0) hn = 0.0;
+                    double dh = hn - hold[j];
+                    if (dh < 0.0) {
+                        double keep = hold[j] > 0.0 ? hn / hold[j] : 0.0;
+                        double inv_h = hn > hmin ? 1.0 / hn : 0.0;
+                        for (anuga_int k = 0; k < ns; k++) {
+                            double mo = t_cons[k * N + i];
+                            double mn = mo * keep;
+                            tT[s * ns + k] += (mo - mn) * sa[j];
+                            t_cons[k * N + i] = mn;
+                            t_cv[k * N + i] = mn * inv_h;
+                        }
+                    } else if (dh > 0.0) {
+                        g += dh * sa[j];
+                    }
+                    hold[j] = dh;
+                }
+                tG[s] = g;
+            }
+        }
+    }
+
+    if (carry) {
         #pragma omp target update from(tT[0:ne*ns], tG[0:ne])
 
         // Each culvert carries (tracer given up) / (water gained).
         for (int c = 0; c < nc; c++) {
+            if (CO->culvert_group[c] != group) continue;
             double G = tG[2 * c] + tG[2 * c + 1];
             for (anuga_int k = 0; k < ns; k++) {
                 double T = tT[(2 * c) * ns + k] + tT[(2 * c + 1) * ns + k];
@@ -1313,24 +1452,28 @@ static void gpu_culvert_scatter(struct gpu_domain *GD,
         #pragma omp target update to(tc[0:nc*ns])
 
         // Cells that gained water receive it at that concentration.
-        #ifdef CPU_ONLY_MODE
-        #pragma omp parallel for
-        #else
-        #pragma omp target teams distribute parallel for
-        #endif
-        for (int s = 0; s < ne; s++) {
-            int c = s / 2;
-            for (int j = sst[s]; j < sst[s] + scn[s]; j++) {
-                int i = si[j];
-                double hn = stage_c[i] - bed_c[i];
-                if (hn < 0.0) hn = 0.0;
-                double dh = hn - hold[j];
-                if (dh > 0.0) {
-                    double inv_h = hn > hmin ? 1.0 / hn : 0.0;
-                    for (anuga_int k = 0; k < ns; k++) {
-                        double mn = t_cons[k * N + i] + tc[c * ns + k] * dh;
-                        t_cons[k * N + i] = mn;
-                        t_cv[k * N + i] = mn * inv_h;
+        for (int p = pass0; p < pass1; p++) {
+            const int k0 = CO->pass_start[p], k1 = CO->pass_start[p + 1];
+            #ifdef CPU_ONLY_MODE
+            #pragma omp parallel for
+            #else
+            #pragma omp target teams distribute parallel for
+            #endif
+            for (int q = k0; q < k1; q++) {
+                int s = sord[q];
+                int c = s / 2;
+                for (int j = sst[s]; j < sst[s] + scn[s]; j++) {
+                    int i = si[j];
+                    double dh = hold[j];
+                    if (dh > 0.0) {
+                        double hn = stage_c[i] - bed_c[i];
+                        if (hn < 0.0) hn = 0.0;
+                        double inv_h = hn > hmin ? 1.0 / hn : 0.0;
+                        for (anuga_int k = 0; k < ns; k++) {
+                            double mn = t_cons[k * N + i] + tc[c * ns + k] * dh;
+                            t_cons[k * N + i] = mn;
+                            t_cv[k * N + i] = mn * inv_h;
+                        }
                     }
                 }
             }
@@ -2015,79 +2158,84 @@ void gpu_culverts_apply_all(struct gpu_domain *GD, double timestep) {
     struct culvert_result *results = CO->host_results;
     struct culvert_transfer *transfers = CO->host_transfers;
 
-    // ----------------------------------------------------------------
-    // PHASE 1: Batched GPU gather (2 target update from's)
-    // Gathers LOCAL data for ALL culverts (local + parallel).
-    // Remote enquiry points get placeholder values (overwritten by MPI).
-    // ----------------------------------------------------------------
-    gpu_culvert_gather_enquiry(GD, data0, data1);
-    gpu_culvert_gather_inlets(GD, data0, data1);
+    // Culverts that share triangles are in different groups (issue #581). Each
+    // group starts from the water the previous one left. Usually there is one.
+    for (int g = 0; g < CO->num_groups; g++) {
+        // ----------------------------------------------------------------
+        // PHASE 1: Batched GPU gather (2 target update from's)
+        // Gathers LOCAL data for ALL culverts (local + parallel).
+        // Remote enquiry points get placeholder values (overwritten by MPI).
+        // ----------------------------------------------------------------
+        gpu_culvert_gather_enquiry(GD, data0, data1);
+        gpu_culvert_gather_inlets(GD, data0, data1);
 
-    // ----------------------------------------------------------------
-    // PHASE 1b: MPI exchange for cross-boundary culverts
-    // ----------------------------------------------------------------
-    // MPI buffers live with the domain (grown above), not in a function-local
-    // static: a static would be shared by every domain in the process and
-    // fixed at MAX_CULVERTS entries.
-    struct culvert_mpi_bufs *mpi_bufs = CO->host_mpi_bufs;
+        // ----------------------------------------------------------------
+        // PHASE 1b: MPI exchange for cross-boundary culverts
+        // ----------------------------------------------------------------
+        // MPI buffers live with the domain (grown above), not in a function-local
+        // static: a static would be shared by every domain in the process and
+        // fixed at MAX_CULVERTS entries.
+        struct culvert_mpi_bufs *mpi_bufs = CO->host_mpi_bufs;
 
-    if (has_parallel) {
-        mpi_exchange_enquiry(GD, data0, data1, mpi_bufs);
-        mpi_exchange_inlet_averages(GD, data0, data1, mpi_bufs);
-    }
-
-    // ----------------------------------------------------------------
-    // PHASE 2+3: per-culvert discharge + semi-implicit water transfer.
-    // The actual physics lives in culvert_compute_one() (above), which mode-1
-    // also calls via Cython so both compute modes are bit-for-bit identical.
-    // Only master_proc computes for cross-boundary culverts.
-    // ----------------------------------------------------------------
-    for (int c = 0; c < nc; c++) {
-        struct culvert_indices *ci = &CO->indices[c];
-        struct culvert_params *p = &CO->params[c];
-        struct culvert_state *st = &CO->state[c];
-        struct culvert_result *r = &results[c];
-        struct culvert_transfer *t = &transfers[c];
-
-        // Non-master ranks skip: results/transfer arrive via MPI below.
-        if (!ci->is_local && myrank != ci->master_proc) {
-            st->report_gain = 0.0;
-            st->report_discharge = 0.0;
-            st->report_velocity = 0.0;
-            st->report_driving_energy = 0.0;
-            st->report_delta_total_energy = 0.0;
-            r->Q = 0.0;
-            r->barrel_velocity = 0.0;
-            r->outlet_culvert_depth = 0.0;
-            r->flow_area = 0.00001;
-            r->inflow_idx = 0;
-            memset(t, 0, sizeof(*t));
-            continue;
+        if (has_parallel && g == 0) {
+            mpi_exchange_enquiry(GD, data0, data1, mpi_bufs);
+            mpi_exchange_inlet_averages(GD, data0, data1, mpi_bufs);
         }
 
-        culvert_compute_one(&data0[c], &data1[c], p, st, timestep, r, t);
+        // ----------------------------------------------------------------
+        // PHASE 2+3: per-culvert discharge + semi-implicit water transfer.
+        // The actual physics lives in culvert_compute_one() (above), which mode-1
+        // also calls via Cython so both compute modes are bit-for-bit identical.
+        // Only master_proc computes for cross-boundary culverts.
+        // ----------------------------------------------------------------
+        for (int c = 0; c < nc; c++) {
+            if (CO->culvert_group[c] != g) continue;
+            struct culvert_indices *ci = &CO->indices[c];
+            struct culvert_params *p = &CO->params[c];
+            struct culvert_state *st = &CO->state[c];
+            struct culvert_result *r = &results[c];
+            struct culvert_transfer *t = &transfers[c];
+
+            // Non-master ranks skip: results/transfer arrive via MPI below.
+            if (!ci->is_local && myrank != ci->master_proc) {
+                st->report_gain = 0.0;
+                st->report_discharge = 0.0;
+                st->report_velocity = 0.0;
+                st->report_driving_energy = 0.0;
+                st->report_delta_total_energy = 0.0;
+                r->Q = 0.0;
+                r->barrel_velocity = 0.0;
+                r->outlet_culvert_depth = 0.0;
+                r->flow_area = 0.00001;
+                r->inflow_idx = 0;
+                memset(t, 0, sizeof(*t));
+                continue;
+            }
+
+            culvert_compute_one(&data0[c], &data1[c], p, st, timestep, r, t);
+        }
+
+        // ----------------------------------------------------------------
+        // PHASE 3b: MPI exchange results for cross-boundary culverts
+        // Master sends scatter values to remote inlet procs.
+        // ----------------------------------------------------------------
+        if (has_parallel && g == 0) {
+            mpi_exchange_results(GD, transfers, mpi_bufs);
+
+            // No scatter here: a non-master rank that owns an inlet received the
+            // master's values into its transfers[c] above, and PHASE 4's batched
+            // scatter writes every slot this rank holds triangles for — including
+            // that one. Scattering here as well used to be harmless because the
+            // write was an idempotent "stage = bed + depth"; now that the write is
+            // a surface SHIFT (issue #229), applying it twice would double it.
+        }
+
+        // ----------------------------------------------------------------
+        // PHASE 4: Batched GPU scatter for local culverts (and master's
+        // local inlets for parallel culverts)
+        // ----------------------------------------------------------------
+        gpu_culvert_scatter(GD, transfers, g);
     }
-
-    // ----------------------------------------------------------------
-    // PHASE 3b: MPI exchange results for cross-boundary culverts
-    // Master sends scatter values to remote inlet procs.
-    // ----------------------------------------------------------------
-    if (has_parallel) {
-        mpi_exchange_results(GD, transfers, mpi_bufs);
-
-        // No scatter here: a non-master rank that owns an inlet received the
-        // master's values into its transfers[c] above, and PHASE 4's batched
-        // scatter writes every slot this rank holds triangles for — including
-        // that one. Scattering here as well used to be harmless because the
-        // write was an idempotent "stage = bed + depth"; now that the write is
-        // a surface SHIFT (issue #229), applying it twice would double it.
-    }
-
-    // ----------------------------------------------------------------
-    // PHASE 4: Batched GPU scatter for local culverts (and master's
-    // local inlets for parallel culverts)
-    // ----------------------------------------------------------------
-    gpu_culvert_scatter(GD, transfers);
     NVTX_POP();
 }
 

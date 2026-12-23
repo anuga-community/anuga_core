@@ -426,6 +426,17 @@ struct culvert_operators {
     double *scratch_tr_T;           // [2*nc*ns] tracer given up, per inlet
     double *scratch_tr_G;           // [2*nc] water gained, per inlet
     double *scratch_tr_c;           // [nc*ns] concentration each culvert carries
+
+    // Culverts that share a triangle must not be applied together (issue #581).
+    // Culverts are split into groups that run one after another, each from the
+    // state the previous one left. Inside a group, inlets that still share a
+    // triangle (both ends of one culvert, or cross-rank culverts, which all stay
+    // in group 0) go in separate passes. Without sharing: one group, one pass.
+    int num_groups;
+    int *culvert_group;             // [nc] host
+    int *group_pass_start;          // [num_groups+1] host, into pass_start
+    int *pass_start;                // [passes+1] host, into scratch_slot_order
+    int *scratch_slot_order;        // [2*nc] slots ordered by pass (mapped once)
 };
 
 // Max-quantities operator — device-resident running maxima of stage, depth,
