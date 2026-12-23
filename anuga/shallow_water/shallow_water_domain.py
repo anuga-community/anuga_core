@@ -6296,6 +6296,17 @@ A sediment fraction is a tracer -- so it is transported by the machinery of
         nvtxRangePop()
 
 
+    def _set_step_wall_dt(self, timestep):
+        """Record the global CFL time step for the step-face damping.
+
+        The legacy flux wrapper reads the attribute at every call; a GPU
+        domain keeps its own copy, which is updated here.
+        """
+        self._step_wall_dt = timestep
+        if self.multiprocessor_mode == MULTIPROCESSOR_GPU and self.gpu_interface is not None:
+            from .sw_domain_gpu_ext import set_step_wall_dt_gpu
+            set_step_wall_dt_gpu(self.gpu_interface.gpu_dom, timestep)
+
     def update_timestep(self, yieldstep, finaltime):
         """Calculate the next timestep to take
         """
@@ -6340,6 +6351,10 @@ A sediment fraction is a tracer -- so it is transported by the machinery of
         #       required time. Otherwise we would often have very small
         #       recorded_min_timesteps simply because of we have to yield at a
         #       given time
+
+        # The step before that cut gates the step-face damping in the next
+        # flux computation (gpu_step_face_wall).
+        self._set_step_wall_dt(timestep)
 
         timestep = self._clip_timestep_to_output_times(timestep, yieldstep, finaltime)
 
@@ -7401,6 +7416,7 @@ A sediment fraction is a tracer -- so it is transported by the machinery of
         # update_timestep(), rather than the yield-limited step actually taken.
         # It is also the next predictor's step (_ader2_predictor_dt).
         cfl_dt = gpu_dom.recorded_flux_timestep
+        self._step_wall_dt = cfl_dt  # already set in the C struct
         self._ader2_cfl_dt = cfl_dt
         self.recorded_max_timestep = max(cfl_dt, self.recorded_max_timestep)
         self.recorded_min_timestep = min(cfl_dt, self.recorded_min_timestep)
@@ -7818,6 +7834,7 @@ A sediment fraction is a tracer -- so it is transported by the machinery of
         # Record the CFL-constrained step (pre yield/final cap), matching legacy
         # update_timestep(), rather than the yield-limited step actually taken.
         cfl_dt = gpu_dom.recorded_flux_timestep
+        self._step_wall_dt = cfl_dt  # already set in the C struct
         self.recorded_max_timestep = max(cfl_dt, self.recorded_max_timestep)
         self.recorded_min_timestep = min(cfl_dt, self.recorded_min_timestep)
 
@@ -7917,6 +7934,7 @@ A sediment fraction is a tracer -- so it is transported by the machinery of
         # Record the CFL-constrained step (pre yield/final cap), matching legacy
         # update_timestep(), rather than the yield-limited step actually taken.
         cfl_dt = gpu_dom.recorded_flux_timestep
+        self._step_wall_dt = cfl_dt  # already set in the C struct
         self.recorded_max_timestep = max(cfl_dt, self.recorded_max_timestep)
         self.recorded_min_timestep = min(cfl_dt, self.recorded_min_timestep)
 
@@ -8182,6 +8200,7 @@ A sediment fraction is a tracer -- so it is transported by the machinery of
         # Record the CFL-constrained step (pre yield/final cap), matching legacy
         # update_timestep(), rather than the yield-limited step actually taken.
         cfl_dt = gpu_dom.recorded_flux_timestep
+        self._step_wall_dt = cfl_dt  # already set in the C struct
         self.recorded_max_timestep = max(cfl_dt, self.recorded_max_timestep)
         self.recorded_min_timestep = min(cfl_dt, self.recorded_min_timestep)
 

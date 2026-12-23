@@ -128,6 +128,7 @@ cdef extern from "sw_domain_openmp.c" nogil:
 		double g
 		double evolve_max_timestep
 		double evolve_min_timestep
+		double step_wall_dt
 		double minimum_allowed_height
 		double maximum_allowed_speed
 		double beta_w
@@ -368,6 +369,7 @@ cdef inline get_python_domain_parameters(domain *D, object domain_py_object):
 	D.g = domain_py_object.g
 	D.evolve_max_timestep = domain_py_object.evolve_max_timestep
 	D.evolve_min_timestep = domain_py_object.evolve_min_timestep
+	D.step_wall_dt = getattr(domain_py_object, '_step_wall_dt', 0.0)
 	D.minimum_allowed_height = domain_py_object.minimum_allowed_height
 	D.maximum_allowed_speed = domain_py_object.maximum_allowed_speed
 	D.beta_w = domain_py_object.beta_w
@@ -1359,6 +1361,9 @@ def compute_fluxes_ext_central(object domain_py_object,
 							   update_domain_c_struct=False):
 
 	cdef domain* D = get_domain_c_struct_ptr(domain_py_object, update_domain_c_struct=update_domain_c_struct)
+
+	# Changes every step, so read here rather than when the struct is built
+	D.step_wall_dt = getattr(domain_py_object, '_step_wall_dt', 0.0)
 
 	with nogil:
 		timestep =  _openmp_compute_fluxes_central(D, timestep)

@@ -55,6 +55,9 @@ struct domain {
     double g;
     double evolve_max_timestep;
     double evolve_min_timestep;
+    /* Last global CFL time step, before the cut to an output time; 0 until
+       the first step. Gates the step-face damping (gpu_step_face_wall). */
+    double step_wall_dt;
     double minimum_allowed_height;
     double maximum_allowed_speed;
     double beta_w;
