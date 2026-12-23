@@ -100,6 +100,14 @@ class Inlet_operator(anuga.Operator):
         self._gpu_op_id = None
         self._gpu_initialized = False
 
+    def __getstate__(self):
+        # The registration belongs to a device interface that is not pickled
+        # (see Domain.__getstate__): register again on the new one.
+        state = self.__dict__.copy()
+        state['_gpu_initialized'] = False
+        state['_gpu_op_id'] = None
+        return state
+
     def _init_gpu(self):
         """Initialize GPU inlet operator (lazy, called on first __call__ in GPU mode).
 

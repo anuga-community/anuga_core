@@ -398,6 +398,7 @@ endif
 python_sources = [
 'boundaries.py',
 'checkpoint.py',
+'restart.py',
 'forcing.py',
 'friction.py',
 '__init__.py',

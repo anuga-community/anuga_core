@@ -11,6 +11,11 @@ mechanism guards against losing all progress by periodically saving the full
 domain state to disk.  If the run is interrupted, it can be restarted from
 the most recent checkpoint rather than from time zero.
 
+There are two ways to do this. ``set_checkpointing``, described first, saves the
+whole domain with pickle, and works in parallel. ``save_restart`` writes a small
+file without pickle, from which a domain built by the same script carries on: see
+:ref:`restart_without_pickle`.
+
 How it works
 ------------
 
@@ -138,6 +143,54 @@ saved simulation time.
      - ``None``
      - Load the checkpoint at this specific simulation time.  By default
        the most recent checkpoint is used.
+
+
+.. _restart_without_pickle:
+
+Restarting without pickle
+-------------------------
+
+A pickle holds Python objects, so everything attached to the domain has to be
+picklable, and the file may not load after ANUGA or another package is updated.
+:meth:`Domain.save_restart` writes only numbers: the conserved quantities at the
+centroids in double precision, the time, and what the solver and the operators
+remember from one step to the next, such as the smoothed discharge of a culvert.
+To continue, the script builds the domain as it did the first time and
+:meth:`Domain.load_restart` puts that state back:
+
+.. code-block:: python
+
+   import os
+   import anuga
+
+   RESTART = 'my_simulation.restart'
+
+   domain = build_domain()          # mesh, quantities, boundaries, operators
+
+   if os.path.exists(RESTART):
+       domain.set_name('my_simulation_part_2')
+       t = domain.load_restart(RESTART)
+       print(f'Continuing from t = {t:.1f} s')
+
+   for t in domain.evolve(yieldstep=60.0, finaltime=86400.0):
+       domain.print_timestepping_statistics()
+       domain.save_restart(RESTART)
+
+Each call replaces the previous file only when the new one is complete, so a run
+killed at any moment can be continued.
+
+* The mesh, elevation, start time and operators are compared with those of the
+  saved run, and a difference is an error. Boundaries, friction and the settings
+  of the operators are not compared.
+* The continued run writes its own SWW file, which starts at the restart time.
+  ``load_restart`` stops if evolve would overwrite an existing one.
+* It is for serial runs, in either compute mode. Tracers and sediment, and
+  operators whose memory cannot be saved (erosion, a pump, the implicit eddy
+  viscosity), are refused by name.
+* What your own functions remember between calls, for example a rate that depends
+  on the previous rate, is not saved.
+
+A working example is in ``examples/checkpointing/runRestart.py``.
 
 
 Parallel simulations

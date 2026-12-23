@@ -124,6 +124,10 @@ run can differ from 4.1.0.
 
 ## Smaller improvements
 
+* `Domain.save_restart(filename)` and `Domain.load_restart(filename)` continue a
+  run that stopped, from a small file without pickle. The script builds the
+  domain as before and `load_restart` puts the state back. Serial runs, both
+  compute modes. See *Checkpointing* in the documentation.
 * GPU: yields are cheaper in mode 2. A yield brought the centroids back from
   the device and then extrapolated them to vertices and edges on the host,
   which nothing reads by default. The vertex and edge values are now
@@ -155,6 +159,13 @@ run can differ from 4.1.0.
 
 ## Fixes
 
+* Checkpoints: in the 'unified' compute mode the culverts, rate operators and
+  inlets of a domain restored by `load_checkpoint_file` did nothing, without a
+  message, because they counted as registered on a device interface that was
+  not saved. A GPU run also started without its boundary values. With explicit
+  eddy viscosity a restored run used, in either mode, an address of the process
+  that wrote the checkpoint. Runs continued from a checkpoint in these cases
+  should be repeated.
 * Mesh: `create_domain_from_regions` and the other mesh functions now raise `PolygonError`
   when the outlines of two `interior_regions` or `interior_holes` cross. They used to
   accept them without complaint and give the wrong mesh: regions got the wrong triangle

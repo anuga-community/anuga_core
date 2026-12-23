@@ -250,6 +250,14 @@ class Kinematic_viscosity_operator(Operator):
             return float('inf')
         return 1.0 / (2.0 * self.nu * self.stability_G)
 
+    def __getstate__(self):
+        # The scratch is a handle to memory of this process.
+        state = self.__dict__.copy()
+        if '_scratch' in state:
+            state['_scratch'] = {}
+            state['_scratch_walls'] = {}
+        return state
+
     def _explicit_step(self):
         """One explicit step of the momentum form, on the device in mode 2."""
 

@@ -147,6 +147,7 @@
       ~Domain.initialise_storage
       ~Domain.initialize_sediment_operator
       ~Domain.load_balance_statistics
+      ~Domain.load_restart
       ~Domain.log_operator_timestepping_statistics
       ~Domain.maximum_quantity
       ~Domain.memory_stats
@@ -173,6 +174,7 @@
       ~Domain.rouse_d_star
       ~Domain.save_mesh_to_file
       ~Domain.save_mesh_to_tsh
+      ~Domain.save_restart
       ~Domain.saxpy_conserved_quantities
       ~Domain.sediment_summary
       ~Domain.set_CFL
