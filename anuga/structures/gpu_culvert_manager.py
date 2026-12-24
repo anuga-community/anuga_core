@@ -93,6 +93,28 @@ class GPUCulvertManager:
             return False
         return True
 
+    @staticmethod
+    def _holds_part_of_split_inlet(op):
+        """True if this rank holds triangles of an inlet that another rank leads.
+
+        The C kernels average and write back an inlet on its master rank only,
+        so they cannot run such a culvert. The answer is about this rank: it
+        must be combined over all ranks (see
+        Domain._has_cpu_only_fractional_operators).
+        """
+        if not hasattr(op, 'myid'):
+            return False
+        return any(inlet is not None and inlet.area > 0.0 and master != op.myid
+                   for inlet, master in zip(op.inlets, op.inlet_master_proc))
+
+    def supports(self, op):
+        """True if the C kernels can run this culvert, as far as this rank knows."""
+        # The batched kernel carries tracers only for culverts local to one rank.
+        if (getattr(self.domain, 'number_of_tracers', 0) > 0
+                and not self._is_fully_local(op)):
+            return False
+        return not self._holds_part_of_split_inlet(op)
+
     def register_operator(self, op):
         """Register a single Boyd box/pipe operator (serial or parallel).
 
@@ -278,19 +300,13 @@ class GPUCulvertManager:
 
         Both fully-local and cross-boundary culverts are registered.
         Cross-boundary culverts use MPI in the C layer for data exchange.
+        Only called when every culvert is supported on every rank and no other
+        operator needs the host: otherwise all culverts run on the host.
         """
         n_local = 0
         n_parallel = 0
-        # With tracers, a culvert split across ranks is left to the host MPI
-        # path (Parallel_Structure_operator), which sums the tracer it carries
-        # over the structure's ranks; the batched kernel only carries tracers
-        # for culverts local to one rank. Unregistered, it is synced like any
-        # other CPU operator.
-        tracers = getattr(self.domain, 'number_of_tracers', 0) > 0
         for op in self.domain.fractional_step_operators:
             if self.is_boyd_operator(op):
-                if tracers and not self._is_fully_local(op):
-                    continue
                 self.register_operator(op)
                 if self._is_fully_local(op):
                     n_local += 1

@@ -445,11 +445,7 @@ class Parallel_Structure_operator(anuga.Operator):
 
         # Inflow inlet procs sets new attributes
         if self.myid in self.inlet_procs[self.inflow_index]:
-            # old_inflow_depth is the GLOBAL average over the whole inlet (every
-            # inflow-inlet rank computed it collectively above), which is what
-            # new_inflow_depth was derived from. Each rank levels its own share
-            # of the inlet by that per-area change — see
-            # Parallel_Inlet.set_average_depth.
+            # Both depths are averages over the whole inlet, on every rank of it.
             self.inlets[self.inflow_index].set_average_depth(
                 new_inflow_depth, old_inflow_depth)
             self.inlets[self.inflow_index].set_average_momenta(

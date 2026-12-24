@@ -72,6 +72,10 @@ def _can_use_c_culvert(op):
             return False
         if op.inlet_master_proc[0] != myid or op.inlet_master_proc[1] != myid:
             return False
+        # Being an inlet's master is not enough: other ranks may hold some of
+        # its triangles, and they are waiting for messages from this one.
+        if any(i != myid for procs in op.inlet_procs for i in procs):
+            return False
     return _get_c_culvert_funcs()[0] is not None
 
 
