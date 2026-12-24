@@ -436,7 +436,11 @@ struct culvert_operators {
     int *culvert_group;             // [nc] host
     int *group_pass_start;          // [num_groups+1] host, into pass_start
     int *pass_start;                // [passes+1] host, into scratch_slot_order
-    int *scratch_slot_order;        // [2*nc] slots ordered by pass (mapped once)
+    int *scratch_slot_order;        // [2*nc] slots ordered by pass (mapped)
+    int *own_overlap_pos;           // [2*nc] host: where a local culvert's two
+                                    // slots sit in scratch_slot_order (earlier
+                                    // pass first) if its ends share a triangle,
+                                    // else -1
 };
 
 // Max-quantities operator — device-resident running maxima of stage, depth,
