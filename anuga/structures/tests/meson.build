@@ -7,6 +7,7 @@ python_sources = [
   'test_boyd_pipe_operator.py',
   'test_culvert_cpu_memory.py',
   'test_culvert_shared_triangles.py',
+  'test_culvert_with_host_operator.py',
   'test_inlet_operator.py',
   'test_inlet_tracers.py',
   'test_structure_tracers.py',
