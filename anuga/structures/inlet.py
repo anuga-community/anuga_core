@@ -33,8 +33,9 @@ def level_stages_to_average(stages, elevations, areas,
     initially dry inlet; see the issue). On a flat bed, filling a dry or level
     inlet reproduces the old uniform-depth result exactly.
 
-    The level is found by bisection on the monotone volume-of-water-above /
-    below-a-level function; 100 iterations pins it to the last bit of a double.
+    The volume above / below a level is piecewise linear in the level, with its
+    corners at the cells' stages (and beds), so the level is found directly: sort
+    the corners, find the segment the volume falls in, and interpolate.
 
     Parameters
     ----------
@@ -63,17 +64,16 @@ def level_stages_to_average(stages, elevations, areas,
     if volume > 0.0:
         # Fill: raise the lowest stages to a common level L, where the volume
         # added below L, A(L) = sum a_i * max(L - s_i, 0), equals `volume`.
-        # A is continuous, increasing, and A(max_s + volume/total_area) >=
-        # total_area * (volume/total_area) = volume, so L lies in [lo, hi].
-        lo = float(stages.min())
-        hi = float(stages.max()) + volume / total_area
-        for _ in range(100):
-            mid = 0.5 * (lo + hi)
-            if float(num.dot(areas, num.maximum(mid - stages, 0.0))) < volume:
-                lo = mid
-            else:
-                hi = mid
-        return num.maximum(stages, hi)
+        # Stages are measured from the lowest one, to keep all the digits.
+        base = float(stages.min())
+        order = num.argsort(stages)
+        s = stages[order] - base
+        a = num.cumsum(areas[order])
+        a_s = num.cumsum(areas[order] * s)
+        k = int(num.searchsorted(a * s - a_s, volume)) - 1   # A at each stage
+        k = max(k, 0)
+        level = base + (volume + a_s[k]) / a[k]
+        return num.maximum(stages, level)
 
     # Drawdown: lower the highest stages to a common level L, clamping at the
     # bed. Removed volume R(L) = sum a_i * min(depth_i, max(s_i - L, 0)) is
@@ -85,17 +85,19 @@ def level_stages_to_average(stages, elevations, areas,
         # Asked for more than the inlet holds: drain it dry, no further.
         return num.where(depths > 0.0, elevations, stages).astype(float)
 
-    lo = float(elevations.min())
-    hi = float(stages.max())
-    for _ in range(100):
-        mid = 0.5 * (lo + hi)
-        removed = float(num.dot(
-            areas, num.minimum(depths, num.maximum(stages - mid, 0.0))))
-        if removed > to_remove:
-            lo = mid
-        else:
-            hi = mid
-    return num.maximum(elevations, num.minimum(stages, lo))
+    # Going down from the highest stage, a cell starts to give water at its
+    # stage and stops at its bed. Between those corners R is linear, with the
+    # area of the cells then giving water as its slope.
+    top = float(stages.max())
+    corners = num.concatenate([top - stages, top - stages + depths])    # drop below top
+    order = num.argsort(corners, kind='stable')
+    drop = corners[order]
+    slope = num.cumsum(num.concatenate([areas, -areas])[order])
+    removed = num.concatenate([[0.0], num.cumsum(slope[:-1] * num.diff(drop))])
+    k = int(num.searchsorted(removed, to_remove)) - 1
+    k = max(k, 0)
+    level = top - (drop[k] + (to_remove - removed[k]) / slope[k])
+    return num.maximum(elevations, num.minimum(stages, level))
 
 
 class Inlet:

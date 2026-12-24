@@ -419,6 +419,29 @@ class Test_level_stages_to_average(unittest.TestCase):
         out = level_stages_to_average(stages, beds, areas, 0.4, 0.1)
         numpy.testing.assert_allclose(out, 0.1, rtol=0, atol=1e-12)
 
+    def test_volume_exact_on_random_inlets(self):
+        """The level moves exactly the volume asked for, up to draining dry."""
+        rng = numpy.random.default_rng(0)
+        for n in (1, 2, 5, 40):
+            for _ in range(200):
+                beds = rng.normal(20.0, 1.0, n)
+                depths = numpy.maximum(0.0, rng.normal(0.3, 0.6, n))
+                stages = beds + depths
+                areas = rng.uniform(0.5, 30.0, n)
+                held = float(numpy.dot(areas, depths))
+                volume = rng.choice([rng.uniform(0.0, 5.0), -rng.uniform(0.0, 1.2) * held])
+                avg = held / areas.sum()
+
+                out = level_stages_to_average(stages, beds, areas, avg,
+                                              avg + volume / areas.sum())
+                self.assertAlmostEqual(self._volume(out, beds, areas) - held,
+                                       max(volume, -held), delta=1e-10)
+                self.assertTrue((out >= beds).all())
+                changed = out[out != stages]
+                wet = changed[changed > numpy.where(out == beds, beds, -numpy.inf)[out != stages]]
+                if len(wet):    # every cell that moved and is not at its bed ends at one level
+                    self.assertLess(numpy.ptp(wet), 1e-12)
+
 
 class Test_Structure_well_balanced(unittest.TestCase):
     """A structure must not disturb a lake at rest (issue #229).
