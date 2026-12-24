@@ -348,7 +348,8 @@ class GPUCulvertManager:
         gpu_dom = self.domain.gpu_interface.gpu_dom
         yieldstep = getattr(self.domain, 'yieldstep', None)
         for op, culvert_id in zip(self.operators, self.culvert_ids):
-            gain, discharge, velocity, driving_energy, delta_total_energy = \
+            gain, discharge, velocity, driving_energy, delta_total_energy, \
+                smooth_Q, smooth_delta_total_energy = \
                 ext.get_culvert_report_stats(gpu_dom, culvert_id)
             op.accumulated_flow += gain
             if yieldstep:
@@ -357,6 +358,9 @@ class GPUCulvertManager:
             op.velocity = velocity
             op.driving_energy = driving_energy
             op.delta_total_energy = delta_total_energy
+            # What the C kernels smooth lives with them: a restart needs it here.
+            op.smooth_Q = smooth_Q
+            op.smooth_delta_total_energy = smooth_delta_total_energy
 
     def finalize(self):
         """Clean up all GPU culvert resources."""

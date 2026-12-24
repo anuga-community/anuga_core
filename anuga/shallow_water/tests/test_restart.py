@@ -39,7 +39,7 @@ def bed(x, y):
 
 
 def make_domain(name, mode, algorithm='DE1', store=False, nx=30,
-                viscosity=False):
+                viscosity=False, rising=False):
     domain = anuga.rectangular_cross_domain(nx, 15, len1=100.0, len2=50.0)
     domain.set_name(name)
     domain.set_store(store)
@@ -49,6 +49,8 @@ def make_domain(name, mode, algorithm='DE1', store=False, nx=30,
     domain.set_quantity('friction', 0.03)
     domain.set_quantity('stage', lambda x, y: num.where(x < 45, 2.0,
                                                         num.maximum(bed(x, y), -0.5)))
+    if rising:           # nothing in the culvert at first, then more and more
+        domain.set_quantity('stage', lambda x, y: num.maximum(bed(x, y), -0.1))
     wall = anuga.Reflective_boundary(domain)
     sea = anuga.Time_boundary(domain, function=tide)
     domain.set_boundary({'left': wall, 'top': wall, 'bottom': wall,
@@ -58,7 +60,8 @@ def make_domain(name, mode, algorithm='DE1', store=False, nx=30,
                             enquiry_gap=1.0, manning=0.013,
                             smoothing_timescale=30.0, verbose=False)
     anuga.Rate_operator(domain, rate=rain)
-    anuga.Inlet_operator(domain, [[10.0, 10.0], [10.0, 40.0]], Q=inflow)
+    anuga.Inlet_operator(domain, [[10.0, 10.0], [10.0, 40.0]],
+                         Q=60.0 if rising else inflow)
     if viscosity:
         anuga.Kinematic_viscosity_operator(domain, diffusivity=0.1,
                                            form='momentum', scheme='explicit')
@@ -116,6 +119,43 @@ def test_load_restart_continues_the_run(mode, algorithm, viscosity):
     assert_same(results(second), expected)
 
 
+def continue_from_checkpoint(filename='second.npz'):
+    # As in practice, the checkpoint is read by another process.
+    script = ('import sys, numpy, anuga; sys.path.insert(0, %r); '
+              'import test_restart as T; '
+              'd = anuga.load_checkpoint_file("first", "CHECKPOINTS"); '
+              'assert d.get_time() == T.STOP; d.set_checkpointing(False); '
+              'T.evolve(d, T.END); numpy.savez(%r, **T.results(d))'
+              % (os.path.dirname(os.path.abspath(__file__)), filename))
+    subprocess.run([sys.executable, '-c', script], check=True, timeout=300)
+    with num.load(filename) as data:
+        return dict(data)
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize('mode', ('legacy', 'unified'))
+def test_a_rising_culvert_flow_keeps_its_smoothing(mode):
+    """The kernels take the smaller of the raw and the smoothed discharge.
+
+    Only while the flow rises does the smoothed one set the limit. In mode 2 it
+    lives in the C kernels, and was saved as it was when the culvert was made.
+    """
+    whole = make_domain('whole', mode, rising=True)
+    evolve(whole, END)
+    expected = results(whole)
+    assert expected['culvert volume'] > 1.0
+
+    first = make_domain('first', mode, rising=True)
+    first.set_checkpointing(checkpoint_dir='CHECKPOINTS', checkpoint_step=1)
+    evolve(first, STOP, after=lambda d: d.save_restart('run.restart'))
+
+    second = make_domain('second', mode, rising=True)
+    second.load_restart('run.restart')
+    evolve(second, END)
+    assert_same(results(second), expected)
+    assert_same(continue_from_checkpoint(), expected)
+
+
 @pytest.mark.slow
 @pytest.mark.parametrize('mode, algorithm, viscosity', CASES)
 def test_checkpoint_continues_the_run(mode, algorithm, viscosity):
@@ -131,16 +171,7 @@ def test_checkpoint_continues_the_run(mode, algorithm, viscosity):
     first.set_checkpointing(checkpoint_dir='CHECKPOINTS', checkpoint_step=1)
     evolve(first, STOP)
 
-    # As in practice, the checkpoint is read by another process.
-    script = ('import sys, numpy, anuga; sys.path.insert(0, %r); '
-              'import test_restart as T; '
-              'd = anuga.load_checkpoint_file("first", "CHECKPOINTS"); '
-              'assert d.get_time() == T.STOP; d.set_checkpointing(False); '
-              'T.evolve(d, T.END); numpy.savez("second.npz", **T.results(d))'
-              % os.path.dirname(os.path.abspath(__file__)))
-    subprocess.run([sys.executable, '-c', script], check=True, timeout=300)
-    with num.load('second.npz') as data:
-        assert_same(dict(data), results(whole))
+    assert_same(continue_from_checkpoint(), results(whole))
 
 
 def test_restart_twice_and_the_sww_files_follow_on():

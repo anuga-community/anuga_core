@@ -2251,5 +2251,7 @@ int gpu_culverts_get_report(struct gpu_domain *GD, int culvert_id, double *out) 
     out[2] = st->report_velocity;
     out[3] = st->report_driving_energy;
     out[4] = st->report_delta_total_energy;
+    out[5] = CO->state[culvert_id].smooth_Q;
+    out[6] = CO->state[culvert_id].smooth_delta_total_energy;
     return 0;
 }
