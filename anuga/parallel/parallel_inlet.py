@@ -6,7 +6,7 @@ from anuga.config import velocity_protection, g
 import math
 
 import numpy as num
-from anuga.structures.inlet import Inlet
+from anuga.structures.inlet import Inlet, level_stages_to_average
 import warnings
 from anuga import Region
 
@@ -95,28 +95,28 @@ class Parallel_Inlet(Inlet):
         # LOCAL
         return self.area
 
-    def get_global_area(self):
-        # GLOBAL: Master processor gathers area from all child processors, and returns value
+    def _sum_over_procs(self, x):
+        """Sum a value over the inlet's ranks, and return it on all of them.
 
-        # WARNING: requires synchronization, must be called by all procs associated
-        # with this inlet
-
+        Must be called by every rank in self.procs.
+        """
         from anuga.utilities import parallel_abstraction as pypar
-        local_area = self.area
-        area = local_area
 
+        others = [i for i in self.procs if i != self.master_proc]
         if self.myid == self.master_proc:
-
-            for i in self.procs:
-                if i == self.master_proc: continue
-
-                val = pypar.receive(i)
-                area = area + val
+            for i in others:
+                x = x + pypar.receive(i)
+            for i in others:
+                pypar.send(x, i)
         else:
-            pypar.send(area, self.master_proc)
+            pypar.send(x, self.master_proc)
+            x = pypar.receive(self.master_proc)
 
-        return area
+        return x
 
+    def get_global_area(self):
+        """Area of the whole inlet. Must be called by every rank in self.procs."""
+        return self._sum_over_procs(self.area)
 
     def get_areas(self):
         # Must be called after compute_inlet_triangle_indices().
@@ -140,31 +140,12 @@ class Parallel_Inlet(Inlet):
             return 0.0
 
     def get_global_average_stage(self):
-        # GLOBAL: Master processor gathers stages from all child processors, and returns average
-
-        # WARNING: requires synchronization, must be called by all procs associated
-        # with this inlet
-
-        from anuga.utilities import parallel_abstraction as pypar
-        local_stage = num.sum(self.get_stages()*self.get_areas())
+        """Average stage over the whole inlet. Must be called by every rank in self.procs."""
         global_area = self.get_global_area()
-
-
-
-        global_stage = local_stage
-
-        if self.myid == self.master_proc:
-            for i in self.procs:
-                if i == self.master_proc: continue
-
-                val = pypar.receive(i)
-                global_stage = global_stage + val
-        else:
-            pypar.send(local_stage, self.master_proc)
-
+        total = self._sum_over_procs(num.sum(self.get_stages()*self.get_areas()))
 
         if global_area > 0.0:
-            return global_stage/global_area
+            return total/global_area
         else:
             return 0.0
 
@@ -181,31 +162,12 @@ class Parallel_Inlet(Inlet):
             return 0.0
 
     def get_global_average_elevation(self):
-        # GLOBAL: Master processor gathers elevations from all child processors, and returns average
-
-        # WARNING: requires synchronization, must be called by all procs associated
-        # with this inlet
-
-        from anuga.utilities import parallel_abstraction as pypar
-        local_elevation = num.sum(self.get_elevations()*self.get_areas())
+        """Average bed elevation over the whole inlet. Must be called by every rank in self.procs."""
         global_area = self.get_global_area()
-
-
-
-        global_elevation = local_elevation
-
-        if self.myid == self.master_proc:
-            for i in self.procs:
-                if i == self.master_proc: continue
-
-                val = pypar.receive(i)
-                global_elevation = global_elevation + val
-        else:
-            pypar.send(local_elevation, self.master_proc)
-
+        total = self._sum_over_procs(num.sum(self.get_elevations()*self.get_areas()))
 
         if global_area > 0.0:
-            return global_elevation/global_area
+            return total/global_area
         else:
             return 0.0
 
@@ -223,30 +185,14 @@ class Parallel_Inlet(Inlet):
             return 0.0
 
     def get_global_average_xmom(self):
-        # GLOBAL: master proc gathers all xmom values and returns average
-        # WARNING: requires synchronization, must be called by all procs associated
-        # with this inlet
-
-        from anuga.utilities import parallel_abstraction as pypar
+        """Average x momentum over the whole inlet. Must be called by every rank in self.procs."""
         global_area = self.get_global_area()
-        local_xmoms = num.sum(self.get_xmoms()*self.get_areas())
-        global_xmoms = local_xmoms
-
-        if self.myid == self.master_proc:
-            for i in self.procs:
-                if i == self.master_proc: continue
-
-                val = pypar.receive(i)
-                global_xmoms = global_xmoms + val
-        else:
-            pypar.send(local_xmoms, self.master_proc)
-
+        total = self._sum_over_procs(num.sum(self.get_xmoms()*self.get_areas()))
 
         if global_area > 0.0:
-            return global_xmoms/global_area
+            return total/global_area
         else:
             return 0.0
-
 
     def get_ymoms(self):
         # LOCAL
@@ -261,27 +207,12 @@ class Parallel_Inlet(Inlet):
             return 0.0
 
     def get_global_average_ymom(self):
-        # GLOBAL: master proc gathers all ymom values and returns average
-        # WARNING: requires synchronization, must be called by all procs associated
-        # with this inlet
-
-        from anuga.utilities import parallel_abstraction as pypar
+        """Average y momentum over the whole inlet. Must be called by every rank in self.procs."""
         global_area = self.get_global_area()
-        local_ymoms = num.sum(self.get_ymoms()*self.get_areas())
-        global_ymoms = local_ymoms
-
-        if self.myid == self.master_proc:
-            for i in self.procs:
-                if i == self.master_proc: continue
-
-                val = pypar.receive(i)
-                global_ymoms = global_ymoms + val
-        else:
-            pypar.send(local_ymoms, self.master_proc)
-
+        total = self._sum_over_procs(num.sum(self.get_ymoms()*self.get_areas()))
 
         if global_area > 0.0:
-            return global_ymoms/global_area
+            return total/global_area
         else:
             return 0.0
 
@@ -295,25 +226,8 @@ class Parallel_Inlet(Inlet):
        return num.sum(self.get_depths()*self.get_areas())
 
     def get_global_total_water_volume(self):
-        # GLOBAL: master proc gathers total water volumes from each proc and returns average
-        # WARNING: requires synchronization, must be called by all procs associated
-        # with this inlet
-
-        from anuga.utilities import parallel_abstraction as pypar
-        local_volume = num.sum(self.get_depths()*self.get_areas())
-        volume = local_volume
-
-        if self.myid == self.master_proc:
-
-            for i in self.procs:
-                if i == self.master_proc: continue
-
-                val = pypar.receive(i)
-                volume = volume + val
-        else:
-            pypar.send(volume, self.master_proc)
-
-        return volume
+        """Water in the whole inlet. Must be called by every rank in self.procs."""
+        return self._sum_over_procs(num.sum(self.get_depths()*self.get_areas()))
 
     def get_average_depth(self):
         # LOCAL
@@ -324,16 +238,12 @@ class Parallel_Inlet(Inlet):
             return 0.0
 
     def get_global_average_depth(self):
-        # GLOBAL: master proc gathers all depth values and returns average
-        # WARNING: requires synchronization, must be called by all procs associated
-        # with this inlet
-
+        """Average depth over the whole inlet. Must be called by every rank in self.procs."""
         area = self.get_global_area()
         total_water_volume = self.get_global_total_water_volume()
 
-
         if area > 0.0:
-            return total_water_volume/ area
+            return total_water_volume/area
         else:
             return 0.0
 
@@ -525,24 +435,57 @@ class Parallel_Inlet(Inlet):
         stages_order = stages.argsort()
 
     def set_average_depth(self, new_average_depth, old_average_depth=None):
-        """Level this rank's share of the inlet (see Inlet.set_average_depth).
+        """Level the whole inlet, over all its ranks (see Inlet.set_average_depth).
 
-        `old_average_depth` must be the GLOBAL average over the whole inlet: the
-        caller derived `new_average_depth` from it, and the difference is the
-        per-area volume change every rank must apply. Each rank then applies
-        that change to its own cells (its local average moves by the same
-        amount), leveling locally. Volume is exact; the level found on one rank
-        can differ from its neighbour's where an inlet straddles a partition,
-        which is the same order of seam the old uniform-depth write had on a
-        sloping bed.
+        Both depths are averages over the whole inlet. The master rank finds the
+        new level from the triangles of every rank, so the result does not
+        depend on how the mesh was partitioned, and the exact volume is moved
+        even if one rank's share is too shallow to supply its part of it.
+
+        Must be called by every rank in self.procs.
         """
-
         if old_average_depth is None:
             old_average_depth = self.get_global_average_depth()
 
-        delta = new_average_depth - old_average_depth
-        local_average = self.get_average_depth()
-        Inlet.set_average_depth(self, local_average + delta, local_average)
+        if len(self.procs) == 1:
+            Inlet.set_average_depth(self, new_average_depth, old_average_depth)
+            return
+
+        from anuga.utilities import parallel_abstraction as pypar
+
+        share = (self.get_stages(), self.get_elevations(), self.get_areas())
+        if self.myid == self.master_proc:
+            shares = [share if i == self.myid else pypar.receive(i)
+                      for i in self.procs]
+            stages, elevations, areas = (num.concatenate(x) for x in zip(*shares))
+            stages = level_stages_to_average(stages, elevations, areas,
+                                             old_average_depth, new_average_depth)
+            ends = num.cumsum([len(x[0]) for x in shares])[:-1]
+            for i, new_stages in zip(self.procs, num.split(stages, ends)):
+                if i == self.myid:
+                    self.set_stages(new_stages)
+                else:
+                    pypar.send(new_stages, i)
+        else:
+            pypar.send(share, self.master_proc)
+            self.set_stages(pypar.receive(self.master_proc))
+
+    def set_average_momenta(self, xmom, ymom):
+        """Write the inlet's average momenta, weighted by depth over the whole
+        inlet (see Inlet.set_average_momenta).
+
+        Must be called by every rank in self.procs.
+        """
+        if len(self.procs) == 1:
+            Inlet.set_average_momenta(self, xmom, ymom)
+            return
+
+        depths = num.maximum(self.get_depths(), 0.0)
+        area = self.get_global_area()
+        water = self._sum_over_procs(float(num.dot(depths, self.get_areas())))
+        weights = depths*area/water if water > 0.0 else 0.0*depths
+        self.set_xmoms(xmom*weights)
+        self.set_ymoms(ymom*weights)
 
     def set_depths_evenly(self,volume):
         """ Distribute volume over all exchange

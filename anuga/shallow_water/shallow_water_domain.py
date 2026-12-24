@@ -8417,12 +8417,11 @@ A sediment fraction is a tracer -- so it is transported by the machinery of
         from anuga.operators.kinematic_viscosity_operator import (
             Kinematic_viscosity_operator)
 
-        # Initialize GPU culvert manager for Boyd operators if needed
-        has_boyd_ops = any(GPUCulvertManager.is_boyd_operator(op)
-                          for op in self.fractional_step_operators)
-        if has_boyd_ops and self.gpu_culvert_manager is None:
-            self.gpu_culvert_manager = GPUCulvertManager(self)
-            self.gpu_culvert_manager.register_all()
+        culverts = [op for op in self.fractional_step_operators
+                    if GPUCulvertManager.is_boyd_operator(op)]
+        manager = self.gpu_culvert_manager
+        if manager is None:
+            manager = GPUCulvertManager(self)
 
         result = False
         cpu_only_ops = []
@@ -8470,20 +8469,36 @@ A sediment fraction is a tracer -- so it is transported by the machinery of
                 continue
             elif GPUCulvertManager.is_boyd_operator(op):
                 # Handled by GPUCulvertManager (local + cross-boundary via MPI in C)
-                if (self.gpu_culvert_manager is not None
-                        and op in self.gpu_culvert_manager.operators):
+                if manager.supports(op):
                     continue
             # All other operators need CPU sync
             cpu_only_ops.append(op_name)
             result = True
 
+        # The ranks must agree. Operators that span ranks exchange messages in C
+        # on the device path and in Python on the host path, and in a different
+        # order, so one rank on each path would wait for ever.
+        local_result = result
+        result = self._any_rank(result)
+
+        # The culvert batch works on the device copy only. When the host copy is
+        # the live one, the push back to the device would overwrite what the
+        # batch did, so the culverts then run one by one on the host as well.
+        if culverts and not result and self.gpu_culvert_manager is None:
+            self.gpu_culvert_manager = manager
+            manager.register_all()
+
         rank = getattr(self, 'processor', 0)
-        if result:
+        if local_result:
             # Only print GPU sync warning if GPU offload is actually active
             if getattr(self, 'gpu_offload_active', True):
                 print(f"[Rank {rank}] WARNING: CPU-only fractional operators detected (GPU<->CPU sync every RK2 step):")
                 for name in cpu_only_ops:
                     print(f"  - {name}")
+        elif result:
+            if getattr(self, 'gpu_offload_active', True):
+                print(f"[Rank {rank}] WARNING: another rank has CPU-only fractional operators, "
+                      "so they run on the CPU here too")
         else:
             # Only print GPU-safe message if GPU offload is actually active
             if rank == 0 and getattr(self, 'gpu_offload_active', True):
@@ -8492,6 +8507,37 @@ A sediment fraction is a tracer -- so it is transported by the machinery of
 
         self._cached_has_cpu_only_ops = result
         return result
+
+    def _any_rank(self, flag):
+        """True on every rank if ``flag`` is true on any. Collective."""
+        if not self.parallel:
+            return bool(flag)
+        from mpi4py import MPI
+        return bool(MPI.COMM_WORLD.allreduce(bool(flag), op=MPI.LOR))
+
+    def _operators_leave_ghosts_stale(self):
+        """True if an operator on any rank changes water that others hold as ghosts.
+
+        Collective on the first call, then cached. Operators that only read are
+        left out, and so is rain over the whole domain, which changes a ghost
+        just as its owner does.
+        """
+        if not hasattr(self, '_cached_operators_leave_ghosts_stale'):
+            from anuga.operators.rate_operators import Rate_operator
+            from anuga.operators.boundary_flux_integral_operator import (
+                boundary_flux_integral_operator)
+            from anuga.operators.tracer_flux_integral_operator import (
+                tracer_flux_integral_operator)
+            from anuga.operators.collect_max_quantities_operator import (
+                Collect_max_quantities_operator)
+            read_only = (boundary_flux_integral_operator,
+                         tracer_flux_integral_operator,
+                         Collect_max_quantities_operator)
+            self._cached_operators_leave_ghosts_stale = self._any_rank(any(
+                not isinstance(op, read_only)
+                and not (isinstance(op, Rate_operator) and op.indices is None)
+                for op in self.fractional_step_operators))
+        return self._cached_operators_leave_ghosts_stale
 
     def apply_fractional_steps(self):
         """Override to sync GPU data before fractional step operators run.
@@ -8517,8 +8563,7 @@ A sediment fraction is a tracer -- so it is transported by the machinery of
         warn in that case rather than diverge silently.  See issue #192.
         """
         gpu_mode = (self.multiprocessor_mode == MULTIPROCESSOR_GPU and self.gpu_interface is not None)
-        gpu_culverts_active = (gpu_mode and self.gpu_culvert_manager is not None
-                               and self.gpu_culvert_manager.num_culverts > 0)
+        gpu_culverts_active = False
         needs_cpu_sync = False
 
         if gpu_mode:
@@ -8526,6 +8571,11 @@ A sediment fraction is a tracer -- so it is transported by the machinery of
             if needs_cpu_sync:
                 self.gpu_interface.sync_from_device()
 
+            # Not while the host copy is the live one: the batch works on the
+            # device copy, which the push below overwrites.
+            gpu_culverts_active = (not needs_cpu_sync
+                                   and self.gpu_culvert_manager is not None
+                                   and self.gpu_culvert_manager.num_culverts > 0)
             if gpu_culverts_active:
                 self._warn_if_culverts_interleaved()
 
@@ -8576,19 +8626,24 @@ A sediment fraction is a tracer -- so it is transported by the machinery of
         if self.parallel and any(getattr(op, 'modifies_bed', False)
                                  for op in self.fractional_step_operators):
             from anuga.parallel.parallel_generic_communications import (
-                communicate_bed_ghosts, communicate_ghosts_non_blocking)
+                communicate_bed_ghosts)
             communicate_bed_ghosts(self)
             self._bed_ghosts_stale = False
-            # Mode 2: these operators are CPU-only, so the host arrays are current
-            # here and the pushes below carry the exchange across.  The stage the
-            # operator moved with the bed needs exchanging too: mode 2 exchanges
-            # the conserved quantities BEFORE the fractional steps, so its ghosts
-            # would otherwise keep the old stage on the new bed into the next
-            # step's fluxes, and the two ranks would disagree about the flux
-            # across the partition boundary (water was created).  Mode 1
-            # exchanges at the start of the next step anyway.
-            if gpu_mode and needs_cpu_sync:
+
+        # Mode 2 exchanges the conserved quantities BEFORE the fractional steps,
+        # so a ghost of a cell that an operator has just changed is out of date.
+        # Left so, the two ranks disagree about the next flux across the
+        # partition boundary, and water is created or lost there.  Mode 1
+        # exchanges at the end of the step anyway.  With a CPU-only operator the
+        # host arrays are current here, and the pushes below carry the exchange
+        # across.
+        if gpu_mode and self.parallel and self._operators_leave_ghosts_stale():
+            if needs_cpu_sync:
+                from anuga.parallel.parallel_generic_communications import (
+                    communicate_ghosts_non_blocking)
                 communicate_ghosts_non_blocking(self)
+            else:
+                self.gpu_interface.exchange_ghosts()
 
         # Push the host-side work of any CPU-only operator back to the device. Mode-2
         # correctness depends on this: without it a CPU-only operator (wind stress,

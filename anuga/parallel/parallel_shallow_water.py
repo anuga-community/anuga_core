@@ -161,8 +161,11 @@ class Parallel_domain(Domain):
         receive the information for the ghost cells
         """
 
-        # GPU mode handles ghost exchange internally via C-level MPI calls
-        if getattr(self, 'multiprocessor_mode', 0) == 2 and getattr(self, 'gpu_interface', None) is not None:
+        # GPU mode handles ghost exchange internally via C-level MPI calls, except
+        # for an operator running on the host arrays, which needs them current.
+        if (getattr(self, 'multiprocessor_mode', 0) == 2
+                and getattr(self, 'gpu_interface', None) is not None
+                and not getattr(self, '_gpu_host_writes_suppressed', False)):
             return
 
         #generic_comms.communicate_ghosts_asynchronous(self, quantities)
