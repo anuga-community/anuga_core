@@ -213,6 +213,15 @@ class GPUCulvertManager:
         label_hash = int(hashlib.md5(label.encode()).hexdigest()[:8], 16)
         mpi_tag_base = (label_hash % 100000) * 10 + 1000
 
+        # The first discharge is computed on the culvert's master rank only: on
+        # the other ranks of a culvert that spans ranks it is None. They never
+        # use these values, so pass zero.
+        smooth_Q = getattr(op, 'smooth_Q', None)
+        smooth_Q = 0.0 if smooth_Q is None else float(smooth_Q)
+        smooth_delta_total_energy = getattr(op, 'smooth_delta_total_energy', None)
+        smooth_delta_total_energy = (0.0 if smooth_delta_total_energy is None
+                                     else float(smooth_delta_total_energy))
+
         # Register with GPU
         culvert_id = ext.init_culvert_operator(
             gpu_interface.gpu_dom,
@@ -252,9 +261,8 @@ class GPUCulvertManager:
             inlet_master_proc_1=inlet_master_proc_1,
             is_local=1 if is_local else 0,
             mpi_tag_base=mpi_tag_base,
-            init_smooth_Q=float(getattr(op, 'smooth_Q', 0.0)),
-            init_smooth_delta_total_energy=float(
-                getattr(op, 'smooth_delta_total_energy', 0.0)),
+            init_smooth_Q=smooth_Q,
+            init_smooth_delta_total_energy=smooth_delta_total_energy,
         )
 
         if culvert_id < 0:
