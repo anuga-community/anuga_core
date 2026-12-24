@@ -392,10 +392,14 @@ static inline void gpu_flux_function_central(
 //     c dt / radius, from 0 at 0.5 to 1 at 0.7. This is what separates a
 //     channel cell that goes unstable from a thin wetting front climbing a
 //     staircase bed, which has a small Courant number and which damping
-//     would delay (#570 had no such factor and moved four validation cases);
-//   * subcritical: 1 - |u_n| / c.
+//     would delay (#570 had no such factor and moved four validation cases).
 // A gate on the speed instead fails: any flow along the channel, or a large
 // enough disturbance, switches the damping off and the instability returns.
+//
+// c h u_n is exactly what the flux function gives a Reflective wall, beyond the
+// hydrostatic pressure, for flow away from the bank. For flow towards it the
+// wall's value is c h u_n + 2 h u_n^2; the second term is left out, as it makes
+// no useful difference in the validation cases.
 // It is not scaled by the low-Froude factor: the wall must stay dissipative.
 //
 // dt is D->step_wall_dt, the previous step's global CFL time step before the
@@ -423,7 +427,6 @@ static inline double gpu_step_face_wall(double hle, double zl, double z_half,
     double qn = n1 * uh + n2 * vh;
     w *= fmin(1.0, courant);
     w *= fmax(0.0, 1.0 - h_other / (0.1 * hle));
-    w *= fmax(0.0, 1.0 - fabs(qn) / (hle * c));
     return w * c * qn;
 }
 

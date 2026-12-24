@@ -128,6 +128,39 @@ class Test_lake_at_rest_step_wall(unittest.TestCase):
         w = domain.quantities['stage'].centroid_values
         self.assertLess(np.abs(w + 0.08).max(), 1.0e-7)
 
+    def test_fast_flow_into_a_bank_matches_a_wall(self):
+        # A stream running straight into a high dry bank must behave as it does
+        # at a Reflective boundary. A factor (1 - |u_n|/c) used to fade the
+        # damping out near critical flow: at Froude 1 the mean stage error was
+        # then 9.7e-3 m with DE1, and is 4e-4 m without it.
+        def stage(alg, froude, bank):
+            length = 60.0 if bank else 50.0
+            domain = anuga.rectangular_cross_domain(int(length), 10, len1=length, len2=10.0)
+            domain.set_store(False)
+            domain.set_flow_algorithm(alg)
+            x, y = domain.centroid_coordinates.T
+            stream = x < 50.0
+            h = 0.5
+            uh = froude * h * np.sqrt(domain.g * h)
+            domain.set_quantity('friction', 0.0)
+            domain.set_quantity('elevation', np.where(stream, 0.0, 3.0), location='centroids')
+            domain.set_quantity('stage', np.where(stream, h, 3.0), location='centroids')
+            domain.set_quantity('xmomentum', np.where(stream, uh, 0.0), location='centroids')
+            wall = anuga.Reflective_boundary(domain)
+            domain.set_boundary({'left': anuga.Dirichlet_boundary([h, uh, 0.0]),
+                                 'right': wall, 'top': wall, 'bottom': wall})
+            for _ in domain.evolve(yieldstep=5.0, finaltime=5.0):
+                pass
+            near = np.flatnonzero((x > 40.0) & stream)
+            order = near[np.lexsort((y[near].round(6), x[near].round(6)))]
+            return domain.quantities['stage'].centroid_values[order]
+
+        for alg in ('DE1', 'DE_ader2'):
+            for froude in (0.3, 1.0):
+                with self.subTest(alg=alg, froude=froude):
+                    error = np.abs(stage(alg, froude, True) - stage(alg, froude, False)).mean()
+                    self.assertLess(error, 1.0e-3)
+
 
 if __name__ == '__main__':
     unittest.main()
