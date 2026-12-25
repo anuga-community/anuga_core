@@ -94,9 +94,11 @@ def level_stages_to_average(stages, elevations, areas,
     drop = corners[order]
     slope = num.cumsum(num.concatenate([areas, -areas])[order])
     removed = num.concatenate([[0.0], num.cumsum(slope[:-1] * num.diff(drop))])
-    k = int(num.searchsorted(removed, to_remove)) - 1
-    k = max(k, 0)
-    level = top - (drop[k] + (to_remove - removed[k]) / slope[k])
+    # interp stays inside the segment it finds. Rounding can leave a slope of
+    # +-1e-16 where no cell gives water, also past the last corner, so dividing
+    # by the slope could put the level anywhere when an inlet is drained dry.
+    removed = num.maximum.accumulate(removed)
+    level = top - float(num.interp(to_remove, removed, drop))
     return num.maximum(elevations, num.minimum(stages, level))
 
 

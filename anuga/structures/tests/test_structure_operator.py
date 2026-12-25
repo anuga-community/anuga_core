@@ -442,6 +442,20 @@ class Test_level_stages_to_average(unittest.TestCase):
                 if len(wet):    # every cell that moved and is not at its bed ends at one level
                     self.assertLess(numpy.ptp(wet), 1e-12)
 
+    def test_draining_to_within_rounding_of_dry(self):
+        """Asked for all the water but the last bit, the inlet ends dry."""
+        rng = numpy.random.default_rng(1)
+        for _ in range(3000):
+            n = int(rng.integers(1, 30))
+            beds = rng.normal(20.0, 1.0, n)
+            depths = numpy.maximum(0.0, rng.normal(0.3, 0.6, n))
+            areas = rng.uniform(0.5, 30.0, n)
+            held = float(numpy.dot(areas, depths))
+            avg = held / areas.sum()
+            out = level_stages_to_average(beds + depths, beds, areas, avg,
+                                          avg * rng.choice([0.0, 1e-16, 1e-15]))
+            self.assertAlmostEqual(self._volume(out, beds, areas), 0.0, delta=1e-10)
+
 
 class Test_Structure_well_balanced(unittest.TestCase):
     """A structure must not disturb a lake at rest (issue #229).
