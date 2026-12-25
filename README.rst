@@ -29,9 +29,9 @@
     :target: https://anuga.readthedocs.io/en/latest/?badge=latest
     :alt: Documentation Status
 
-.. |badge9| image:: https://zenodo.org/badge/DOI/10.5281/zenodo.23585306.svg
+.. |badge9| image:: https://img.shields.io/badge/ANUGA%20software-10.5281%2Fzenodo.23585306-blue
     :target: https://doi.org/10.5281/zenodo.23585306
-    :alt: DOI
+    :alt: DOI of the ANUGA software
 
 .. |badge10| image:: https://img.shields.io/badge/validation%20reports-10.5281%2Fzenodo.24211861-blue
     :target: https://doi.org/10.5281/zenodo.24211861
