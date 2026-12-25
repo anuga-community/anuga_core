@@ -33,11 +33,15 @@
     :target: https://doi.org/10.5281/zenodo.23585306
     :alt: DOI
 
+.. |badge10| image:: https://img.shields.io/badge/validation%20reports-10.5281%2Fzenodo.24211861-blue
+    :target: https://doi.org/10.5281/zenodo.24211861
+    :alt: DOI of the validation reports
+
 .. |badge8| image:: https://github.com/codespaces/badge.svg
     :target: https://codespaces.new/anuga-community/anuga_core
     :alt: Open in GitHub Codespaces
 
-|badge0| |badge1| |badge3| |badge4| |badge5| |badge6| |badge7| |badge9| |badge8|
+|badge0| |badge1| |badge3| |badge4| |badge5| |badge6| |badge7| |badge9| |badge10| |badge8|
 
 
 
