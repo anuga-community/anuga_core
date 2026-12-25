@@ -37,7 +37,7 @@
     :target: https://doi.org/10.5281/zenodo.24211861
     :alt: DOI of the validation reports
 
-.. |badge8| image:: https://github.com/codespaces/badge.svg
+.. |badge8| image:: https://img.shields.io/badge/Codespaces-open-blue?logo=github
     :target: https://codespaces.new/anuga-community/anuga_core
     :alt: Open in GitHub Codespaces
 
