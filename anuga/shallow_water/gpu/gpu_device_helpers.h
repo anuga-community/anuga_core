@@ -233,6 +233,10 @@ static inline void gpu_compute_velocity_terms(
     }
 }
 
+// Froude number below which the low-Froude normal-momentum dissipation
+// blends back to full (see gpu_flux_function_central).
+#define LOW_FROUDE_REST_FR 0.1
+
 // Compute local Froude number for low-Froude corrections
 static inline double gpu_compute_local_froude(
     anuga_int low_froude,
@@ -345,7 +349,21 @@ static inline void gpu_flux_function_central(
         edgeflux[0] = flux_0 * inverse_denominator;
 
         double flux_1 = s_max * flux_left[1] - s_min * flux_right[1];
-        flux_1 += local_fr * s_max_s_min * (uh_right - uh_left);
+        // Normal-momentum dissipation. With low_froude on, local_fr cuts it in
+        // slow flow, but with nothing in its place a lake at rest is unstable
+        // at CFL 1 (narrow channels, #548): explicit low-Mach schemes need a
+        // time step that shrinks with the Mach number (Birken & Meister 2005).
+        // Below Fr = 0.1 blend back to the full central-upwind dissipation;
+        // from Fr = 0.1 up the low_froude scaling applies unchanged.
+        double fr_n = local_fr;
+        if (low_froude) {
+            double cbar = 0.5 * (soundspeed_left + soundspeed_right) + 1.0e-10;
+            double umax = fmax(sqrt(u_left * u_left + v_left * v_left),
+                               sqrt(u_right * u_right + v_right * v_right));
+            double r = fmin(1.0, umax / (LOW_FROUDE_REST_FR * cbar));
+            fr_n = (1.0 - r) + r * local_fr;
+        }
+        flux_1 += fr_n * s_max_s_min * (uh_right - uh_left);
         edgeflux[1] = flux_1 * inverse_denominator;
 
         double flux_2 = s_max * flux_left[2] - s_min * flux_right[2];
