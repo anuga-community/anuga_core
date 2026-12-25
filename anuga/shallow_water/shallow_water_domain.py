@@ -1017,6 +1017,13 @@ class Domain(Generic_Domain):
         # it; _ensure_gpu_interface() rebuilds it lazily after unpickling.
         state.pop('gpu_interface', None)
         state.pop('_gpu_boundary_info_initialized', None)
+        # What is registered on that interface goes with it. Kept, the restored
+        # domain takes its culverts for registered on a device that no longer
+        # knows them, and they carry no water. (Rate and inlet operators drop
+        # their own registration, see their __getstate__.)
+        state['gpu_culvert_manager'] = None
+        state.pop('_gpu_rate_batcher', None)
+        state.pop('_cached_has_cpu_only_ops', None)
         return state
 
     def __setstate__(self, state):
@@ -1025,6 +1032,9 @@ class Domain(Generic_Domain):
         self._Domain_C_struct = None
         # Force the mode-2 device interface to be rebuilt on demand.
         self.gpu_interface = None
+        # That one does not have the boundary values yet: evolve skips its
+        # initial step on a restored domain, and with it their update.
+        self._boundary_values_stale = True
 
     #------------------------------------------------
     # Generic passive tracers
@@ -4644,6 +4654,83 @@ A sediment fraction is a tracer -- so it is transported by the machinery of
             #print(self.checkpoint_dir, self.checkpoint_step)
         else:
             self.checkpoint = False
+
+    def save_restart(self, filename: str) -> None:
+        """Write a small file from which this run can be continued.
+
+        Call it in the evolve loop, as often as wanted. Each call replaces the
+        file of the one before, which stays in place until the new one is
+        complete, so a run killed at any moment leaves a usable file.
+
+        The file holds the conserved quantities at the centroids in double
+        precision, the time, and what the solver and the operators remember
+        from one step to the next. It holds no Python objects.
+
+        Parameters
+        ----------
+        filename : str
+            Name of the file, for example 'run.restart'.
+
+        Raises
+        ------
+        NotImplementedError
+            For a parallel run, a run with tracers or sediment, and a run with
+            an operator whose memory cannot be saved. The message names it.
+
+        See Also
+        --------
+        load_restart : continue the run.
+        set_checkpointing : pickle the whole domain instead.
+
+        Examples
+        --------
+        >>> for t in domain.evolve(yieldstep=60, finaltime=3600): # doctest: +SKIP
+        ...     domain.save_restart('run.restart')
+        """
+
+        from anuga.shallow_water.restart import save_restart
+        save_restart(self, filename)
+
+    def load_restart(self, filename: str) -> float:
+        """Continue a run from a file written by `save_restart`.
+
+        Build the domain exactly as for the first run (mesh, quantities,
+        boundaries, operators in the same order), then call this before
+        evolve. The evolve loop then carries on from the time of the file, with
+        the same yieldstep and finaltime as before. Its first yield is the
+        restart time itself.
+
+        The new part of the run needs its own .sww file, because evolve starts
+        a new one: give the domain another name with `set_name` first.
+
+        Parameters
+        ----------
+        filename : str
+            File written by `save_restart`.
+
+        Returns
+        -------
+        float
+            The time the run continues from.
+
+        Raises
+        ------
+        ValueError
+            If the mesh, elevation, start time or operators are not those of
+            the saved run. Boundaries, friction and the settings of the
+            operators are not compared.
+        FileExistsError
+            If evolve would overwrite an existing .sww file.
+
+        Examples
+        --------
+        >>> if os.path.exists('run.restart'):                 # doctest: +SKIP
+        ...     domain.set_name('run_part_2')
+        ...     domain.load_restart('run.restart')
+        """
+
+        from anuga.shallow_water.restart import load_restart
+        return load_restart(self, filename)
 
     VEGETATION_FORMULATIONS = {'off': 0, 'baptist': 1}
 

@@ -206,6 +206,15 @@ class Rate_operator(Operator):
         self._gpu_rate_max_cache = None    # Cached max value for statistics
         self._gpu_rate_changed = True      # Flag to indicate rate data needs to be transferred to GPU
 
+    def __getstate__(self):
+        # The registration belongs to a device interface that is not pickled
+        # (see Domain.__getstate__): register again on the new one.
+        state = self.__dict__.copy()
+        state['_gpu_initialized'] = False
+        state['_gpu_op_id'] = None
+        state['_gpu_rate_changed'] = True
+        return state
+
     def _init_gpu(self):
         """Initialize GPU operator for this rate operator."""
         if self._gpu_initialized:

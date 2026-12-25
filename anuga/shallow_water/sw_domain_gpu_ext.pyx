@@ -3285,18 +3285,19 @@ def apply_all_culvert_operators(GPUDomain gpu_dom, double timestep):
 
 def get_culvert_report_stats(GPUDomain gpu_dom, int culvert_id):
     """Read back a culvert's per-step reporting stats as a tuple
-    ``(gain, discharge, velocity, driving_energy, delta_total_energy)``.
+    ``(gain, discharge, velocity, driving_energy, delta_total_energy,
+    smooth_Q, smooth_delta_total_energy)``.
 
     Values are non-zero only on the proc that computed the discharge (the
     culvert's master proc); other procs get zeros. Used by GPUCulvertManager to
     mirror the C-computed stats onto the Python operator objects so mode-2
     structure ``.log`` files match mode-1.
     """
-    cdef double out[5]
+    cdef double out[7]
     cdef int rc = gpu_culverts_get_report(&gpu_dom.GD, culvert_id, out)
     if rc != 0:
-        return (0.0, 0.0, 0.0, 0.0, 0.0)
-    return (out[0], out[1], out[2], out[3], out[4])
+        return (0.0,)*7
+    return (out[0], out[1], out[2], out[3], out[4], out[5], out[6])
 
 
 # ============================================================================
