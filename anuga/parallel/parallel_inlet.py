@@ -330,7 +330,6 @@ class Parallel_Inlet(Inlet):
         # with this inlet
 
         from anuga.utilities import parallel_abstraction as pypar
-        centroid_coordinates = self.domain.get_full_centroid_coordinates(absolute=True)
         areas = self.get_areas()
         stages = self.get_stages()
 
@@ -430,9 +429,6 @@ class Parallel_Inlet(Inlet):
             stages[stages_order[0:pos]] = new_stage
 
         self.set_stages(stages)
-
-        stages = self.get_stages()
-        stages_order = stages.argsort()
 
     def set_average_depth(self, new_average_depth, old_average_depth=None):
         """Level the whole inlet, over all its ranks (see Inlet.set_average_depth).
