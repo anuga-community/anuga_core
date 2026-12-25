@@ -9,6 +9,10 @@
     :alt: GitHub Actions Status
 
 
+.. |badge11| image:: https://github.com/anuga-community/anuga_core/actions/workflows/validation.yml/badge.svg?event=schedule
+    :target: https://github.com/anuga-community/anuga_core/actions/workflows/validation.yml
+    :alt: Nightly validation tests
+
 .. |badge3| image:: https://img.shields.io/pypi/v/anuga.svg
     :target: https://pypi.python.org/pypi/anuga/
     :alt: Latest PyPi Version
@@ -41,7 +45,7 @@
     :target: https://codespaces.new/anuga-community/anuga_core
     :alt: Open in GitHub Codespaces
 
-|badge0| |badge1| |badge3| |badge4| |badge5| |badge6| |badge7| |badge9| |badge10| |badge8|
+|badge0| |badge1| |badge11| |badge3| |badge4| |badge5| |badge6| |badge7| |badge9| |badge10| |badge8|
 
 
 
