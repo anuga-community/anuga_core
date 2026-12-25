@@ -1,0 +1,104 @@
+# One macOS job, on the newest supported Python.
+#
+# macOS runners are scarce. Since late 2026 GitHub often gives up on a macOS job
+# after about 15 minutes ("The job was not acquired by Runner of type hosted")
+# and cancels it, which marked the whole run as failed with nothing tested.
+#
+# There is no setting to wait longer, so this tries again, up to four times. A
+# macOS job that ran and failed is a failure here. One that never got a machine
+# is only a warning.
+
+name: macOS
+
+on:
+  # The same branches as conda-setup.yml.
+  pull_request:
+    branches:
+      - main
+      - develop
+      - develop_gpu
+      - develop_cupy
+      - feat/sc26
+  push:
+    branches:
+      - main
+      - develop_gpu
+      - develop_cupy
+      - jorge/unify_again
+      - feat/sc26
+  workflow_dispatch:
+  # Called by scheduled-build.yml.
+  workflow_call:
+    inputs:
+      ref:
+        description: 'Branch/tag/SHA to check out. Empty = the triggering ref.'
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+# As in conda-setup.yml. The prefix keeps this group apart from the one of the
+# conda-setup.yml calls below, which would otherwise wait for this run to end.
+concurrency:
+  group: macos-${{ github.workflow }}-${{ github.ref }}-${{ inputs.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  try1:
+    name: try 1
+    uses: ./.github/workflows/conda-setup.yml
+    with:
+      ref: ${{ inputs.ref }}
+      python_versions: '["3.14"]'
+      os_list: '["macos-latest"]'
+
+  try2:
+    name: try 2
+    needs: try1
+    if: ${{ !cancelled() && needs.try1.result != 'skipped' && needs.try1.outputs.macos_started != 'true' }}
+    uses: ./.github/workflows/conda-setup.yml
+    with:
+      ref: ${{ inputs.ref }}
+      python_versions: '["3.14"]'
+      os_list: '["macos-latest"]'
+
+  try3:
+    name: try 3
+    needs: try2
+    if: ${{ !cancelled() && needs.try2.result != 'skipped' && needs.try2.outputs.macos_started != 'true' }}
+    uses: ./.github/workflows/conda-setup.yml
+    with:
+      ref: ${{ inputs.ref }}
+      python_versions: '["3.14"]'
+      os_list: '["macos-latest"]'
+
+  try4:
+    name: try 4
+    needs: try3
+    if: ${{ !cancelled() && needs.try3.result != 'skipped' && needs.try3.outputs.macos_started != 'true' }}
+    uses: ./.github/workflows/conda-setup.yml
+    with:
+      ref: ${{ inputs.ref }}
+      python_versions: '["3.14"]'
+      os_list: '["macos-latest"]'
+
+  result:
+    name: macOS result
+    needs: [try1, try2, try3, try4]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fail only if macOS ran and did not pass
+        env:
+          STARTED: ${{ contains(needs.*.outputs.macos_started, 'true') }}
+          PASSED: ${{ contains(needs.*.outputs.macos_passed, 'true') }}
+        run: |
+          if [ "$PASSED" = true ]; then
+            echo "macOS passed."
+          elif [ "$STARTED" = true ]; then
+            echo "::error title=macOS failed::The macOS job ran and did not pass."
+            exit 1
+          else
+            echo "::warning title=macOS not tested::GitHub had no macOS runner in four tries."
+          fi
