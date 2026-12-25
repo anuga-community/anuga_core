@@ -1960,6 +1960,9 @@ void culvert_compute_one(const struct inlet_data *data0,
                 factor2 = 1.0 / (1.0 + dt_Q_on_d * new_inflow_depth / (old_inflow_depth * inflow_area));
             else
                 factor2 = 1.0 / (1.0 + timestep * r->Q / (old_inflow_depth * inflow_area));
+            // Taking water out must not speed up what is left. As the inlet
+            // empties, factor2 stays above 1/2 while the depth goes to zero.
+            factor2 = fmin(factor2, new_inflow_depth / old_inflow_depth);
         } else {
             factor2 = 0.0;
         }

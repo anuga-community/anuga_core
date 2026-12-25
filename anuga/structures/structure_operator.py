@@ -458,6 +458,10 @@ class Structure_operator(anuga.Operator):
                     factor2 = 1.0/(1.0 + dt_Q_on_d*new_inflow_depth/(old_inflow_depth*self.inflow.get_area()))
                 else:
                     factor2 = 1.0/(1.0 + timestep*Q/(old_inflow_depth*self.inflow.get_area()))
+
+                # Taking water out must not speed up what is left. As the inlet
+                # empties, factor2 stays above 1/2 while the depth goes to zero.
+                factor2 = min(factor2, new_inflow_depth/old_inflow_depth)
             else:
                 factor2 = 0.
 
