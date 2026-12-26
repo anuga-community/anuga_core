@@ -181,6 +181,17 @@ jobs:
           done
           repairwheel "${libdirs[@]}" -o dist dist-wheel/*.whl
 
+      # In a clean environment: the tests in conda-setup.yml never see a wheel.
+      - name: Check the wheel
+        timeout-minutes: 20
+        shell: bash -el {0}
+        run: |
+          conda activate anuga_env
+          pip install uv
+          build=$CONDA_PREFIX
+          conda deactivate
+          bash .github/scripts/check_wheel.sh "$build" ${{ matrix.python-version }} dist/*.whl
+
       # The publish jobs collect every artifact named `wheel-*`. To build a
       # wheel without publishing it (a CPython release candidate), name its
       # artifact outside that pattern.
@@ -224,7 +235,7 @@ jobs:
           auto-update-conda: true
           conda-remove-defaults: true
 
-      - name: Build and repair the wheels
+      - name: Build, repair and check the wheels
         shell: bash -el {0}
         env:
           PYTHON_VERSIONS: ${{ matrix.python-versions }}
@@ -241,14 +252,17 @@ jobs:
             # repairwheel (delocate) copies libomp.dylib into the wheel and
             # rewrites the @rpath. Without it `import anuga` from the published
             # wheel fails with "Library not loaded: @rpath/libomp.dylib".
-            pip install repairwheel
-            repairwheel -l "$CONDA_PREFIX/lib" -o dist "dist-wheel/$v"/*.whl
+            pip install repairwheel uv
+            repairwheel -l "$CONDA_PREFIX/lib" -o "dist/$v" "dist-wheel/$v"/*.whl
+            build=$CONDA_PREFIX
             conda deactivate
+            # In a clean environment, as for the other wheels above.
+            bash .github/scripts/check_wheel.sh "$build" "$v" "dist/$v"/*.whl
             echo "::endgroup::"
           done
-          ls -l dist
-          # One wheel for each version, or the release would lack one.
-          [ "$(ls dist/*.whl | wc -l)" -eq "$(echo $PYTHON_VERSIONS | wc -w)" ]
+          # A version without a wheel has stopped the loop above.
+          mv dist/*/*.whl dist/
+          ls -l dist/*.whl
 
       - name: Upload wheel artifact
         uses: actions/upload-artifact@v7
