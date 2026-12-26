@@ -40,12 +40,6 @@ on:
         description: 'JSON list of runners. Lets a caller cover one OS more deeply than the others.'
         type: string
         default: '["ubuntu-latest", "windows-latest"]'
-    # For macos.yml: whether the macOS job got a machine, and whether it passed.
-    outputs:
-      macos_started:
-        value: ${{ jobs.test_conda.outputs.macos_started }}
-      macos_passed:
-        value: ${{ jobs.test_conda.outputs.macos_passed }}
 
 # One run per ref: updating a branch supersedes the run already going for it,
 # rather than leaving both to finish for a result nobody will read. Applies to
@@ -70,12 +64,6 @@ jobs:
   test_conda:
     name: Example (${{ matrix.python-version }}, ${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    # macOS comes in through macos.yml only, which reads the outputs below and
-    # fails the run itself if the job ran and did not pass.
-    continue-on-error: ${{ matrix.os == 'macos-latest' }}
-    outputs:
-      macos_started: ${{ steps.macos_started.outputs.value }}
-      macos_passed: ${{ steps.macos_passed.outputs.value }}
     # Open MPI on shared memory only. Since about 2026-10-24 the Ubuntu
     # runners carry an Azure MANA adapter (mana_0) that UCX picks and cannot
     # open ("uct_iface_open(ud_verbs/mana_0:1) failed: Address not valid"),
@@ -94,14 +82,9 @@ jobs:
         # 2026/04/06: dropped 3.9 -- X | Y union type syntax requires Python>=3.10
         python-version: ${{ fromJSON(inputs.python_versions || '["3.10", "3.11", "3.12", "3.13", "3.14"]') }}
 
-        # macOS is not here: see macos.yml.
+        # macOS is not here: it runs nightly, from macos.yml.
 
     steps:
-      - name: Note that a macOS machine was found
-        id: macos_started
-        if: runner.os == 'macOS'
-        run: echo "value=true" >> "$GITHUB_OUTPUT"
-
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0  # fetch full history so git describe can find tags
@@ -304,8 +287,3 @@ jobs:
           export ANUGA_DEFAULT_COMPUTE_MODE=unified
           pytest -rs --pyargs anuga
 
-      # Last on purpose: reached only if every step before it passed.
-      - name: Note that macOS passed
-        id: macos_passed
-        if: runner.os == 'macOS'
-        run: echo "value=true" >> "$GITHUB_OUTPUT"

@@ -1,104 +1,160 @@
-# One macOS job, on the newest supported Python.
+# The macOS test: one job on one Python version, each night, for develop and
+# for main.
 #
-# macOS runners are scarce. Since late 2026 GitHub often gives up on a macOS job
-# after about 15 minutes ("The job was not acquired by Runner of type hosted")
-# and cancels it, which marked the whole run as failed with nothing tested.
+# It is on its own because macOS runners are scarce. Since late 2026 GitHub
+# often gives up on a macOS job after about 15 minutes ("The job was not
+# acquired by Runner of type hosted"), and that marks the whole run as failed
+# with nothing tested. Neither continue-on-error nor a retry in the same run
+# changes that. So:
 #
-# There is no setting to wait longer, so this tries again, up to four times. A
-# macOS job that ran and failed is a failure here. One that never got a machine
-# is only a warning.
+#   * the `runner` job cancels this run after 12 minutes without a machine. A
+#     cancelled run is grey, not red: red here means that macOS ran and failed;
+#   * the schedule starts several runs a night for each branch, and `plan`
+#     skips the test once one of them has got a machine;
+#   * pull requests do not run it. A run for a PR from a fork may not cancel
+#     itself, so it would be red whenever there is no machine. To test a
+#     branch, start this workflow by hand on it.
 
 name: macOS
 
+run-name: macOS (${{ inputs.ref || (github.event_name != 'schedule' && github.ref_name) || (contains(fromJSON('["17 21 * * *", "17 1 * * *", "17 5 * * *"]'), github.event.schedule) && 'main') || 'develop' }})
+
 on:
-  # The same branches as conda-setup.yml.
-  pull_request:
-    branches:
-      - main
-      - develop
-      - develop_gpu
-      - develop_cupy
-      - feat/sc26
-  push:
-    branches:
-      - main
-      - develop_gpu
-      - develop_cupy
-      - jorge/unify_again
-      - feat/sc26
+  schedule:
+    # develop
+    - cron: '17 19 * * *'
+    - cron: '17 23 * * *'
+    - cron: '17 3 * * *'
+    - cron: '17 7 * * *'
+    # main: these three are repeated in run-name above and in REF below.
+    - cron: '17 21 * * *'
+    - cron: '17 1 * * *'
+    - cron: '17 5 * * *'
   workflow_dispatch:
-  # Called by scheduled-build.yml.
-  workflow_call:
     inputs:
       ref:
-        description: 'Branch/tag/SHA to check out. Empty = the triggering ref.'
+        description: 'Branch, tag or commit to test. Empty = the branch chosen above.'
         type: string
         default: ''
 
 permissions:
   contents: read
 
-# As in conda-setup.yml. The prefix keeps this group apart from the one of the
-# conda-setup.yml calls below, which would otherwise wait for this run to end.
-concurrency:
-  group: macos-${{ github.workflow }}-${{ github.ref }}-${{ inputs.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
-
 jobs:
-  try1:
-    name: try 1
-    uses: ./.github/workflows/conda-setup.yml
-    with:
-      ref: ${{ inputs.ref }}
-      python_versions: '["3.14"]'
-      os_list: '["macos-latest"]'
-
-  try2:
-    name: try 2
-    needs: try1
-    if: ${{ !cancelled() && needs.try1.result != 'skipped' && needs.try1.outputs.macos_started != 'true' }}
-    uses: ./.github/workflows/conda-setup.yml
-    with:
-      ref: ${{ inputs.ref }}
-      python_versions: '["3.14"]'
-      os_list: '["macos-latest"]'
-
-  try3:
-    name: try 3
-    needs: try2
-    if: ${{ !cancelled() && needs.try2.result != 'skipped' && needs.try2.outputs.macos_started != 'true' }}
-    uses: ./.github/workflows/conda-setup.yml
-    with:
-      ref: ${{ inputs.ref }}
-      python_versions: '["3.14"]'
-      os_list: '["macos-latest"]'
-
-  try4:
-    name: try 4
-    needs: try3
-    if: ${{ !cancelled() && needs.try3.result != 'skipped' && needs.try3.outputs.macos_started != 'true' }}
-    uses: ./.github/workflows/conda-setup.yml
-    with:
-      ref: ${{ inputs.ref }}
-      python_versions: '["3.14"]'
-      os_list: '["macos-latest"]'
-
-  result:
-    name: macOS result
-    needs: [try1, try2, try3, try4]
-    if: ${{ !cancelled() }}
+  plan:
+    name: Plan
+    # Scheduled runs on anuga-community only, as in scheduled-build.yml.
+    if: github.event_name != 'schedule' || github.repository == 'anuga-community/anuga_core'
     runs-on: ubuntu-latest
+    permissions:
+      actions: read
+    outputs:
+      ref: ${{ env.REF }}
+      run: ${{ steps.tested.outputs.run }}
+    env:
+      REF: ${{ inputs.ref || (github.event_name != 'schedule' && github.ref_name) || (contains(fromJSON('["17 21 * * *", "17 1 * * *", "17 5 * * *"]'), github.event.schedule) && 'main') || 'develop' }}
     steps:
-      - name: Fail only if macOS ran and did not pass
+      - name: Has macOS been tested already tonight?
+        id: tested
         env:
-          STARTED: ${{ contains(needs.*.outputs.macos_started, 'true') }}
-          PASSED: ${{ contains(needs.*.outputs.macos_passed, 'true') }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
         run: |
-          if [ "$PASSED" = true ]; then
-            echo "macOS passed."
-          elif [ "$STARTED" = true ]; then
-            echo "::error title=macOS failed::The macOS job ran and did not pass."
-            exit 1
+          set -euo pipefail
+          run=true
+          if [ "$EVENT" = schedule ]; then
+            since=$(date -u -d '14 hours ago' +%Y-%m-%dT%H:%M:%SZ)
+            ids=$(gh api -X GET "repos/$REPO/actions/workflows/macos.yml/runs" \
+                    -f event=schedule -f created=">=$since" -f per_page=50 \
+                  | jq -r --arg t "macOS ($REF)" --argjson me "$GITHUB_RUN_ID" \
+                      '.workflow_runs[] | select(.display_title == $t and .id != $me) | .id')
+            for id in $ids; do
+              # A job that never got a machine has the conclusion "cancelled".
+              n=$(gh api "repos/$REPO/actions/runs/$id/jobs" --jq \
+                    '[.jobs[] | select((.name | startswith("macOS / ")) and (.status == "in_progress" or .conclusion == "success" or .conclusion == "failure"))] | length')
+              if [ "$n" != 0 ]; then
+                echo "::notice title=Skipped::Run $id has already had a macOS machine for $REF."
+                run=false
+                break
+              fi
+            done
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+
+  macos:
+    name: macOS
+    needs: plan
+    if: needs.plan.outputs.run == 'true'
+    uses: ./.github/workflows/conda-setup.yml
+    with:
+      ref: ${{ needs.plan.outputs.ref }}
+      python_versions: '["3.14"]'
+      os_list: '["macos-latest"]'
+
+  runner:
+    name: Wait for a macOS machine
+    needs: plan
+    if: needs.plan.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      actions: write      # to cancel this run
+    outputs:
+      started: ${{ steps.wait.outputs.started }}
+    steps:
+      - name: Cancel this run if no machine comes
+        id: wait
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          LIMIT: 720        # seconds in the queue; GitHub gives up at about 900
+        run: |
+          while true; do
+            # Seconds in the queue, or "started". Empty if the call fails or
+            # the job is not listed yet: look again.
+            state=$(gh api "repos/$REPO/actions/runs/$GITHUB_RUN_ID/jobs" --jq \
+              '.jobs[] | select(.name | startswith("macOS / ")) | if (.runner_name // "") != "" then "started" else (now - (.created_at | fromdate) | floor) end' || true)
+            echo "$(date -u +%T) ${state:-unknown}"
+            if [ "$state" = started ]; then
+              echo "started=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            if [ "${state:-0}" -ge "$LIMIT" ]; then
+              echo "::warning title=macOS not tested::No macOS machine after $((state / 60)) minutes."
+              gh run cancel "$GITHUB_RUN_ID" --repo "$REPO" || true
+            fi
+            sleep 20
+          done
+
+  # As in scheduled-build.yml: nobody watches the Actions tab, so a test that
+  # ran and failed becomes an issue, one issue for all nights.
+  report:
+    name: Report failure
+    needs: [plan, macos, runner]
+    if: failure() && github.event_name == 'schedule' && needs.runner.outputs.started == 'true' && needs.macos.result == 'failure'
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: Open or update the tracking issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          REF: ${{ needs.plan.outputs.ref }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          TITLE="Nightly macOS test failing"
+          BODY=$(printf '%s\n' \
+            "The nightly macOS test of \`$REF\` ran and failed." \
+            "" \
+            "Run: $RUN_URL")
+          EXISTING=$(gh issue list --repo "$REPO" --state open \
+                       --search "\"$TITLE\" in:title" --json number \
+                       --jq '.[0].number // empty')
+          if [ -n "$EXISTING" ]; then
+            gh issue comment "$EXISTING" --repo "$REPO" --body "$BODY"
           else
-            echo "::warning title=macOS not tested::GitHub had no macOS runner in four tries."
+            gh issue create --repo "$REPO" --title "$TITLE" --body "$BODY"
           fi
