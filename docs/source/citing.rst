@@ -31,6 +31,10 @@ and listed on the Zenodo record (4.1.0 is
 `10.5281/zenodo.23585307 <https://doi.org/10.5281/zenodo.23585307>`_).
 Cite the release's own DOI to identify the exact version you used.
 
+The DOIs are the surest way to find ANUGA on Zenodo. Its search returns records
+that match any one of the words given; put ``+`` before each word that must
+appear, as in ``+ANUGA +validation``.
+
 ANUGA was created by Geoscience Australia and the Mathematical Sciences Institute
 at the Australian National University, and is now maintained by a community of
 volunteers.

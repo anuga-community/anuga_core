@@ -1,0 +1,50 @@
+{
+    "title": "ANUGA: hydrodynamic modelling of floods, storm surges and tsunamis",
+    "upload_type": "software",
+    "description": "<p><strong>ANUGA</strong> is free and open source software for hydrodynamic modelling. The ANUGA model simulates riverine and urban flooding, dam breaks, storm surges and tsunamis, and is used to produce inundation maps for flood and tsunami scenarios.</p><p>ANUGA solves the two-dimensional shallow water equations with a finite volume method on an unstructured triangular mesh, and handles wetting and drying. It is a Python package with C and Cython extensions, and runs in parallel with OpenMP and MPI, and on GPUs.</p><p>The ANUGA validation reports, which compare each release of ANUGA with analytical solutions and laboratory experiments, are a separate Zenodo record: <a href=\"https://doi.org/10.5281/zenodo.24211861\">10.5281/zenodo.24211861</a>.</p><p>Documentation: <a href=\"https://anuga.readthedocs.io\">anuga.readthedocs.io</a>. Source code: <a href=\"https://github.com/anuga-community/anuga_core\">github.com/anuga-community/anuga_core</a>.</p>",
+    "creators": [
+        {
+            "name": "Roberts, Stephen",
+            "affiliation": "Australian National University",
+            "orcid": "0000-0002-6730-3108"
+        },
+        {
+            "name": "Davies, Gareth",
+            "affiliation": "Geoscience Australia"
+        },
+        {
+            "name": "Nielsen, Ole"
+        }
+    ],
+    "license": "Apache-2.0",
+    "keywords": [
+        "ANUGA",
+        "hydrodynamic model",
+        "flood modelling",
+        "flooding",
+        "storm surge",
+        "tsunami",
+        "inundation",
+        "shallow water equations",
+        "finite volume method",
+        "unstructured triangular mesh"
+    ],
+    "related_identifiers": [
+        {
+            "identifier": "10.5281/zenodo.24211861",
+            "relation": "isSupplementedBy",
+            "resource_type": "publication-report"
+        },
+        {
+            "identifier": "https://github.com/anuga-community/anuga_core",
+            "relation": "isSupplementTo",
+            "resource_type": "software"
+        },
+        {
+            "identifier": "https://anuga.readthedocs.io",
+            "relation": "isDocumentedBy",
+            "resource_type": "publication-softwaredocumentation"
+        }
+    ],
+    "notes": "If you use this software, please cite it using the metadata from this record."
+}
