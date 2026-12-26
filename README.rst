@@ -108,6 +108,17 @@ Once the conda-forge channel has been enabled, anuga can be installed with conda
 For more installation instructions, see https://anuga.readthedocs.io/en/latest/installation.html
 
 
+Citing ANUGA
+------------
+
+ANUGA is archived on Zenodo as two records, each with a DOI that always leads to the latest version:
+
+* the ANUGA software: https://doi.org/10.5281/zenodo.23585306
+* the ANUGA validation reports: https://doi.org/10.5281/zenodo.24211861
+
+See https://anuga.readthedocs.io/en/latest/citing.html for how to cite them, and for the papers that describe the method.
+
+
 GitHub Codespaces
 -----------------
 

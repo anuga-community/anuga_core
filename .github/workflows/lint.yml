@@ -72,9 +72,9 @@ jobs:
 
   citation:
     # Zenodo archives each published release as software, taking its metadata
-    # from CITATION.cff. An invalid file (the licence once failed: it must be an
-    # SPDX identifier) is caught here, when the file changes, rather than when
-    # a release fails to archive.
+    # from .zenodo.json; GitHub's citation button reads CITATION.cff. An invalid
+    # file (the licence once failed: it must be an SPDX identifier), or two that
+    # disagree, are caught here rather than when a release fails to archive.
     name: CITATION.cff valid
     runs-on: ubuntu-latest
     steps:
@@ -89,3 +89,8 @@ jobs:
 
       - name: Validate CITATION.cff
         run: cffconvert --validate -i CITATION.cff
+
+      - name: Check that .zenodo.json agrees with it
+        run: |
+          pip install pyyaml requests
+          python .github/scripts/check_zenodo_json.py

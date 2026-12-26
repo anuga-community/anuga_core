@@ -32,8 +32,20 @@ Publishing a GitHub release (the same event that triggers PyPI) starts it:
    to the release. This runs for release candidates too.
 4. **zenodo**: final releases only. Creates a **draft** new version of the
    Zenodo record with the four PDFs and the metadata: version = tag, creators
-   from `CITATION.cff`, CC-BY 4.0, *isSupplementTo* the GitHub release. It
+   from `CITATION.cff`, CC-BY 4.0, *isSupplementTo* the software's Zenodo
+   record and the GitHub release. It
    never publishes, because a published Zenodo record cannot be deleted.
+
+## The software record
+
+Zenodo archives each GitHub release as software and describes it from
+`.zenodo.json`. With that file present it ignores `CITATION.cff`, so the title,
+authors, licence and keywords must be the same in both; the lint workflow
+checks this. The version and date come from the release: leave them out.
+
+`.zenodo.json` cannot put the record in the community: Zenodo's release code
+does not act on its `communities` field (read 2026-12-26). It is done once by
+hand on the record, and should then hold for every version of it.
 
 ## One-off setup
 

@@ -15,7 +15,7 @@ claude/RELEASE_VALIDATION_REPORTS.md).
 
 The token comes from the ZENODO_TOKEN environment variable (scope
 deposit:write); --sandbox talks to sandbox.zenodo.org, which needs its own
-token. Creators are read from CITATION.cff.
+token. Creators and the software's DOI are read from CITATION.cff.
 """
 import argparse
 import datetime
@@ -27,6 +27,12 @@ import yaml
 
 PRODUCTION = 'https://zenodo.org/api'
 SANDBOX = 'https://sandbox.zenodo.org/api'
+
+
+def software_doi_from_citation(path):
+    """The DOI of the ANUGA software record (all versions)."""
+    with open(path) as f:
+        return yaml.safe_load(f)['doi']
 
 
 def creators_from_citation(path):
@@ -43,7 +49,7 @@ def creators_from_citation(path):
     return creators
 
 
-def metadata(tag, release_url, creators, community=''):
+def metadata(tag, release_url, software_doi, creators, community=''):
     meta = {
         'title': 'ANUGA validation reports',
         'upload_type': 'publication',
@@ -51,7 +57,9 @@ def metadata(tag, release_url, creators, community=''):
         'version': tag,
         'publication_date': datetime.date.today().isoformat(),
         'description': (
-            '<p>Validation reports for ANUGA %s, built from the tagged release '
+            '<p>Validation reports for <strong>ANUGA</strong> %s, the open '
+            'source hydrodynamic model for floods, storm surges and tsunamis, '
+            'built from the tagged release '
             'by its release workflow. They cover the analytical, '
             'experimental, behaviour and sediment cases of the ANUGA '
             'validation suite; the large case studies are not included.</p>'
@@ -62,16 +70,21 @@ def metadata(tag, release_url, creators, community=''):
             'own, with full-size figures.</p>'
             '<p>The cases, their reference solutions and the scripts that '
             'produce these reports are in the validation_tests directory of '
-            'the ANUGA repository.</p>' % tag),
+            'the ANUGA repository.</p>'
+            '<p>The ANUGA software is a separate Zenodo record: '
+            '<a href="https://doi.org/%s">%s</a>.</p>'
+            % (tag, software_doi, software_doi)),
         'creators': creators,
         'license': 'cc-by-4.0',
-        'keywords': ['ANUGA', 'shallow water equations', 'validation',
-                     'finite volume method', 'flooding', 'tsunami'],
+        'keywords': ['ANUGA', 'validation', 'model validation', 'benchmark',
+                     'hydrodynamic model', 'flood modelling', 'flooding',
+                     'storm surge', 'tsunami', 'inundation',
+                     'shallow water equations', 'finite volume method'],
         'related_identifiers': [{
-            'identifier': release_url,
+            'identifier': identifier,
             'relation': 'isSupplementTo',
             'resource_type': 'software',
-        }],
+        } for identifier in (software_doi, release_url)],
     }
     if community:
         # Publishing the draft then also submits it to the community
@@ -139,7 +152,8 @@ def main():
     for path in a.files:
         if not os.path.isfile(path):
             sys.exit('No such file: %s' % path)
-    meta = metadata(a.tag, a.release_url, creators_from_citation(a.citation), a.community)
+    meta = metadata(a.tag, a.release_url, software_doi_from_citation(a.citation),
+                    creators_from_citation(a.citation), a.community)
 
     if a.dry_run:
         import json

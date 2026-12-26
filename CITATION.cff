@@ -1,6 +1,9 @@
 # This CITATION.cff file was generated with cffinit.
 # Visit https://bit.ly/cffinit to generate yours today!
 
+# Zenodo reads .zenodo.json, not this file. The title, authors, licence and
+# keywords are in both and must agree: the lint workflow checks it.
+
 cff-version: 1.2.0
 title: "ANUGA: hydrodynamic modelling of floods, storm surges and tsunamis"
 message: >-
@@ -30,10 +33,16 @@ abstract: >-
   can be used to create predicted inundation maps based on
   hypothetical tsunami or flood scenarios. 
 keywords:
+  - ANUGA
+  - hydrodynamic model
+  - flood modelling
   - flooding
+  - storm surge
   - tsunami
+  - inundation
   - shallow water equations
   - finite volume method
+  - unstructured triangular mesh
 license: Apache-2.0
 # The concept DOI, which resolves to the latest release on Zenodo; each
 # release also has a DOI of its own, given in its GitHub release notes.
