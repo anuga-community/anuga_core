@@ -40,8 +40,8 @@ jobs:
   #
   # Linux runs the oldest and newest supported Python: its historic breakages
   # were toolchain-shaped rather than version-shaped, and push/PR runs still
-  # cover every version. macOS runs the newest only, and not finding a macOS
-  # runner is not a failure -- see macos.yml.
+  # cover every version. macOS has its own nightly workflow, macos.yml, because
+  # its runners are scarce and a job that gets none would turn this run red.
   #
   # Windows runs ALL FIVE. That is not symmetry for its own sake -- on
   # 2026-08-31 Python 3.11/3.12/3.13 began segfaulting at pytest startup on
@@ -63,20 +63,6 @@ jobs:
     with:
       ref: develop
       python_versions: ${{ inputs.python_versions || '["3.10", "3.14"]' }}
-
-  main-macos:
-    name: main (macOS)
-    if: github.event_name != 'schedule' || github.repository == 'anuga-community/anuga_core'
-    uses: ./.github/workflows/macos.yml
-    with:
-      ref: main
-
-  develop-macos:
-    name: develop (macOS)
-    if: github.event_name != 'schedule' || github.repository == 'anuga-community/anuga_core'
-    uses: ./.github/workflows/macos.yml
-    with:
-      ref: develop
 
   # The versions the jobs above skip, on Windows only -- see #255.
   main-windows:
@@ -102,7 +88,7 @@ jobs:
   # filing a new one every night.
   report:
     name: Report failure
-    needs: [main, develop, main-macos, develop-macos, main-windows, develop-windows]
+    needs: [main, develop, main-windows, develop-windows]
     if: failure()
     runs-on: ubuntu-latest
     permissions:
@@ -116,8 +102,6 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           MAIN_RESULT: ${{ needs.main.result }}
           DEVELOP_RESULT: ${{ needs.develop.result }}
-          MAIN_MAC_RESULT: ${{ needs['main-macos'].result }}
-          DEVELOP_MAC_RESULT: ${{ needs['develop-macos'].result }}
           MAIN_WIN_RESULT: ${{ needs['main-windows'].result }}
           DEVELOP_WIN_RESULT: ${{ needs['develop-windows'].result }}
         run: |
@@ -130,8 +114,6 @@ jobs:
             "|---|---|" \
             "| \`main\` | \`${MAIN_RESULT}\` |" \
             "| \`develop\` | \`${DEVELOP_RESULT}\` |" \
-            "| \`main\` (macOS) | \`${MAIN_MAC_RESULT}\` |" \
-            "| \`develop\` (macOS) | \`${DEVELOP_MAC_RESULT}\` |" \
             "| \`main\` (windows 3.11-3.13) | \`${MAIN_WIN_RESULT}\` |" \
             "| \`develop\` (windows 3.11-3.13) | \`${DEVELOP_WIN_RESULT}\` |" \
             "" \
