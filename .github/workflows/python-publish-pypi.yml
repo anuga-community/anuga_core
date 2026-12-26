@@ -6,14 +6,14 @@
 name: Build and Publish to PyPI
 
 on:
-  # develop omitted: building every wheel again on merge is 21 jobs for an
+  # develop omitted: building every wheel again on merge is 15 jobs for an
   # answer we have. Publishing is gated on the release event regardless.
   push:
     branches: [main]
   # PRs into main only. A PR into develop is already built and tested on
   # Linux and Windows by conda-setup.yml, and macOS is tested nightly by
-  # macos.yml; the wheels add 12 macOS jobs on scarce runners (GitHub often
-  # cancels them unplaced) for little more coverage.
+  # macos.yml; the wheels add 15 jobs, two of them on scarce macOS runners,
+  # for little more coverage.
   # Every wheel is still built before anything reaches main, and a manual
   # dispatch (publish_to=none) builds them on any branch.
   pull_request:
@@ -60,7 +60,8 @@ env:
 
 jobs:
   # ---------------------------------------------------------------------------
-  # Build one wheel per (python-version, os) combination.
+  # Build one wheel per (python-version, os) combination, on Linux and Windows.
+  # The macOS wheels are in build-wheels-macos below.
   # Runs on every push/PR so broken wheels are caught before tagging.
   # ---------------------------------------------------------------------------
   build-wheels:
@@ -69,7 +70,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest]
         python-version: ['3.10', '3.11', '3.12', '3.13', '3.14', '3.15']
 
     steps:
@@ -87,7 +88,7 @@ jobs:
           # candidate: 3.15.0rc failed with "_python_rc does not exist (perhaps
           # a missing channel)" before any of our steps ran. Nothing uses that
           # env -- every later step activates anuga_env, built below -- so it
-          # is simply not asked for, as in build-wheels-osx64.
+          # is simply not asked for, as in build-wheels-macos.
           auto-update-conda: true
           conda-remove-defaults: true
 
@@ -102,7 +103,7 @@ jobs:
           # versions, so this excludes cp3XXt and is a no-op for 3.10-3.13.
           pytag=$(echo "${{ matrix.python-version }}" | tr -d .)
           # For a CPython release candidate, add -c conda-forge/label/python_rc
-          # ahead of conda-forge here and in build-wheels-osx64, and keep its
+          # ahead of conda-forge here and in build-wheels-macos, and keep its
           # wheels off PyPI until the release is final (as was done for 3.15).
           conda create -n anuga_env -c conda-forge \
             python=${{ matrix.python-version }} "python_abi=${{ matrix.python-version }}=*_cp${pytag}" pip \
@@ -154,11 +155,6 @@ jobs:
               "libwinpthread=*=*_10" \
               "libstdcxx=16.1.0=hae5796f_2"
 
-      - name: Install compilers (macOS)
-        if: runner.os == 'macOS'
-        shell: bash -el {0}
-        run: conda install -c conda-forge -n anuga_env compilers
-
       - name: Install compilers (Linux)
         if: runner.os == 'Linux'
         shell: bash -el {0}
@@ -177,18 +173,24 @@ jobs:
           conda activate anuga_env
           pip install repairwheel
           # repairwheel dispatches per platform: auditwheel (Linux, manylinux),
-          # delocate (macOS), delvewheel (Windows). On macOS this copies
-          # libomp.dylib into the wheel and rewrites the @rpath so the wheel is
-          # self-contained — without it `import anuga` from the published wheel
-          # fails with "Library not loaded: @rpath/libomp.dylib" (the build links
-          # conda's libomp via an rpath into the conda env). delvewheel does the
-          # equivalent DLL bundling on Windows. Pass the conda lib dirs that
+          # delvewheel (Windows, bundles the DLLs). Pass the conda lib dirs that
           # exist on this OS so dependent libraries are found at repair time.
           libdirs=()
           for d in "$CONDA_PREFIX/lib" "$CONDA_PREFIX/Library/bin"; do
             [ -d "$d" ] && libdirs+=(-l "$d")
           done
           repairwheel "${libdirs[@]}" -o dist dist-wheel/*.whl
+
+      # In a clean environment: the tests in conda-setup.yml never see a wheel.
+      - name: Check the wheel
+        timeout-minutes: 20
+        shell: bash -el {0}
+        run: |
+          conda activate anuga_env
+          pip install uv
+          build=$CONDA_PREFIX
+          conda deactivate
+          bash .github/scripts/check_wheel.sh "$build" ${{ matrix.python-version }} dist/*.whl
 
       # The publish jobs collect every artifact named `wheel-*`. To build a
       # wheel without publishing it (a CPython release candidate), name its
@@ -200,66 +202,72 @@ jobs:
           path: dist/*.whl
 
   # ---------------------------------------------------------------------------
-  # Build Intel macOS (osx-64) wheels. GitHub's macos-latest is Apple Silicon
-  # (arm64), so build-wheels above produces only arm64 mac wheels. Apple Silicon
-  # runs x86_64 under Rosetta 2, so we create an osx-64 conda env
-  # (CONDA_SUBDIR=osx-64; x86_64 python + compilers) on the same arm64 runner
-  # and build a native x86_64 wheel there — no scarce macos-13 Intel runners.
-  # Artifacts use the wheel-* name so the publish job picks them up.
+  # Build the macOS wheels, for Apple Silicon (arm64) only.
+  #
+  # Two jobs with three Python versions each, not one job per version: macOS
+  # runners are scarce, GitHub gives up on a job after about 15 minutes without
+  # one, and a release is not published until every wheel job has passed.
+  #
+  # There are no Intel (x86_64) wheels since 2026-12: they took six more jobs.
+  # An Intel Mac installs from the source distribution or with conda.
   # ---------------------------------------------------------------------------
-  build-wheels-osx64:
-    name: Build wheel (py${{ matrix.python-version }}, macos osx-64)
+  build-wheels-macos:
+    name: Build wheels (py${{ matrix.python-versions }}, macos-latest)
     runs-on: macos-latest   # Apple Silicon (arm64)
     strategy:
       fail-fast: false
       matrix:
-        python-version: ['3.10', '3.11', '3.12', '3.13', '3.14', '3.15']
+        include:
+          - python-versions: '3.10 3.11 3.12'
+            artifact: wheel-macos-py3.10-3.12
+          - python-versions: '3.13 3.14 3.15'
+            artifact: wheel-macos-py3.13-3.15
 
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0  # git describe needs full history for version
 
-      - name: Ensure Rosetta 2 (to run x86_64 binaries on arm64)
-        run: sudo softwareupdate --install-rosetta --agree-to-license || true
-
       - uses: conda-incubator/setup-miniconda@v4
         with:
-          miniforge-version: latest
+          miniforge-version: 26.7.2-1   # as in build-wheels
           use-mamba: true
           auto-update-conda: true
           conda-remove-defaults: true
 
-      - name: Create osx-64 conda env (x86_64 packages, run under Rosetta)
+      - name: Build, repair and check the wheels
         shell: bash -el {0}
+        env:
+          PYTHON_VERSIONS: ${{ matrix.python-versions }}
         run: |
-          # Pin the standard (GIL) CPython ABI (see build-wheels above).
-          pytag=$(echo "${{ matrix.python-version }}" | tr -d .)
-          CONDA_SUBDIR=osx-64 conda create -n anuga_env \
-            -c conda-forge \
-            python=${{ matrix.python-version }} "python_abi=${{ matrix.python-version }}=*_cp${pytag}" pip \
-            meson-python meson ninja cython pybind11 numpy pkg-config compilers
-          conda activate anuga_env
-          conda config --env --set subdir osx-64
-
-      - name: Build wheel
-        shell: bash -el {0}
-        run: |
-          conda activate anuga_env
-          export PKG_CONFIG_PATH="$CONDA_PREFIX/lib/pkgconfig:$CONDA_PREFIX/share/pkgconfig"
-          pip wheel --no-build-isolation --no-deps -w dist-wheel .
-
-      - name: Repair wheel (delocate, x86_64)
-        shell: bash -el {0}
-        run: |
-          conda activate anuga_env
-          pip install repairwheel
-          repairwheel -l "$CONDA_PREFIX/lib" -o dist dist-wheel/*.whl
+          for v in $PYTHON_VERSIONS; do
+            echo "::group::Python $v"
+            # Pin the standard (GIL) CPython ABI (see build-wheels above).
+            conda create -y -n "py$v" -c conda-forge \
+              "python=$v" "python_abi=$v=*_cp${v/./}" pip \
+              meson-python meson ninja cython pybind11 numpy pkg-config compilers
+            conda activate "py$v"
+            export PKG_CONFIG_PATH="$CONDA_PREFIX/lib/pkgconfig:$CONDA_PREFIX/share/pkgconfig"
+            pip wheel --no-build-isolation --no-deps -w "dist-wheel/$v" .
+            # repairwheel (delocate) copies libomp.dylib into the wheel and
+            # rewrites the @rpath. Without it `import anuga` from the published
+            # wheel fails with "Library not loaded: @rpath/libomp.dylib".
+            pip install repairwheel uv
+            repairwheel -l "$CONDA_PREFIX/lib" -o "dist/$v" "dist-wheel/$v"/*.whl
+            build=$CONDA_PREFIX
+            conda deactivate
+            # In a clean environment, as for the other wheels above.
+            bash .github/scripts/check_wheel.sh "$build" "$v" "dist/$v"/*.whl
+            echo "::endgroup::"
+          done
+          # A version without a wheel has stopped the loop above.
+          mv dist/*/*.whl dist/
+          ls -l dist/*.whl
 
       - name: Upload wheel artifact
         uses: actions/upload-artifact@v7
         with:
-          name: wheel-osx64-py${{ matrix.python-version }}
+          name: ${{ matrix.artifact }}
           path: dist/*.whl
 
   # ---------------------------------------------------------------------------
@@ -319,7 +327,7 @@ jobs:
   # ---------------------------------------------------------------------------
   publish-testpypi:
     name: Publish to TestPyPI
-    needs: [build-wheels, build-wheels-osx64, build-sdist]
+    needs: [build-wheels, build-wheels-macos, build-sdist]
     runs-on: ubuntu-latest
     if: github.event_name == 'workflow_dispatch' && inputs.publish_to == 'testpypi'
 
@@ -365,7 +373,7 @@ jobs:
 
   publish:
     name: Publish to PyPI
-    needs: [build-wheels, build-wheels-osx64, build-sdist]
+    needs: [build-wheels, build-wheels-macos, build-sdist]
     runs-on: ubuntu-latest
     if: github.event_name == 'release' && github.event.action == 'published'
 
