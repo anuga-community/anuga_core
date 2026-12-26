@@ -8,9 +8,12 @@ break in both compute modes and checks that no water is lost.
 
 import importlib
 import os
+import re
+import subprocess
 import sys
 import tempfile
 from importlib.machinery import EXTENSION_SUFFIXES
+from importlib.metadata import distribution
 from pathlib import Path
 
 os.environ.setdefault('OMP_NUM_THREADS', '2')
@@ -51,6 +54,24 @@ def check_openmp_library():
     print(f'libgomp: {", ".join(sorted(Path(p).name for p in paths))}')
 
 
+def check_macos_version():
+    """On macOS, check that no library needs a newer macOS than the wheel's tag."""
+    if sys.platform != 'darwin':
+        return
+    tags = [line.split()[1] for line in distribution('anuga').read_text('WHEEL').splitlines()
+            if line.startswith('Tag:')]
+    target = min(tuple(map(int, re.search(r'macosx_(\d+)_(\d+)_', t).groups())) for t in tags)
+    libraries = [p for p in ROOT.rglob('*') if p.suffix in ('.so', '.dylib') and p.is_file()]
+    for path in libraries:
+        out = subprocess.run(['otool', '-l', str(path)], check=True,
+                             capture_output=True, text=True).stdout
+        found = re.search(r'\bminos (\d+)\.(\d+)', out)
+        assert found, f'{path.name}: no minimum macOS version'
+        needs = tuple(map(int, found.groups()))
+        assert needs <= target, f'{path.name} needs macOS {needs}, the tag says {target}'
+    print(f'{len(libraries)} libraries run on macOS {target[0]}.{target[1]} or later')
+
+
 def dam_break(mode):
     """Run a closed dam break for 5 s; return the stage at the centroids."""
     domain = anuga.create_domain_from_regions(
@@ -88,6 +109,7 @@ def main():
     assert count > 0, 'no compiled modules in the wheel'
     print(f'{count} compiled modules load')
     check_openmp_library()
+    check_macos_version()
 
     home = os.getcwd()
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:

@@ -239,6 +239,10 @@ jobs:
         shell: bash -el {0}
         env:
           PYTHON_VERSIONS: ${{ matrix.python-versions }}
+          # The oldest macOS the wheels install on: 11.0 is the first for Apple
+          # Silicon. Without it they are tagged for the runner's own macOS (26
+          # for ANUGA 4.2.0), and pip on an older Mac passes them over.
+          MACOS_TARGET: '11.0'
         run: |
           for v in $PYTHON_VERSIONS; do
             echo "::group::Python $v"
@@ -248,12 +252,14 @@ jobs:
               meson-python meson ninja cython pybind11 numpy pkg-config compilers
             conda activate "py$v"
             export PKG_CONFIG_PATH="$CONDA_PREFIX/lib/pkgconfig:$CONDA_PREFIX/share/pkgconfig"
+            export MACOSX_DEPLOYMENT_TARGET=$MACOS_TARGET   # after activate
             pip wheel --no-build-isolation --no-deps -w "dist-wheel/$v" .
             # repairwheel (delocate) copies libomp.dylib into the wheel and
             # rewrites the @rpath. Without it `import anuga` from the published
             # wheel fails with "Library not loaded: @rpath/libomp.dylib".
             pip install repairwheel uv
             repairwheel -l "$CONDA_PREFIX/lib" -o "dist/$v" "dist-wheel/$v"/*.whl
+            ls "dist/$v"/*-macosx_"${MACOS_TARGET/./_}"_arm64.whl   # or stop here
             build=$CONDA_PREFIX
             conda deactivate
             # In a clean environment, as for the other wheels above.
