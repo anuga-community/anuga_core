@@ -38,9 +38,10 @@ jobs:
   # this file with the code, but the same branches tested twice just files
   # the same failure in two trackers. A manual dispatch still runs anywhere.
   #
-  # Linux and macOS run the oldest and newest supported Python: their historic
-  # breakages were toolchain-shaped rather than version-shaped, so OS coverage
-  # is what earns its keep and push/PR runs still cover every version.
+  # Linux runs the oldest and newest supported Python: its historic breakages
+  # were toolchain-shaped rather than version-shaped, and push/PR runs still
+  # cover every version. macOS has its own nightly workflow, macos.yml, because
+  # its runners are scarce and a job that gets none would turn this run red.
   #
   # Windows runs ALL FIVE. That is not symmetry for its own sake -- on
   # 2026-08-31 Python 3.11/3.12/3.13 began segfaulting at pytest startup on
