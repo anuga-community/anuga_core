@@ -1,0 +1,62 @@
+# Try the macOS wheels again when GitHub had no machine for them.
+#
+# macOS runners are scarce. GitHub gives up on a job after about 15 minutes in
+# the queue ("The job was not acquired by Runner of type hosted"), and then the
+# wheel run is red and a release is not published. This starts the job again
+# about every hour, up to 11 times. The wheels already built are kept, and a
+# release publishes itself once the macOS job has passed.
+#
+# Only a job that never got a machine is tried again. A build that ran and
+# failed, on any system, is left alone.
+#
+# It runs for releases, pushes to main and wheel runs started by hand, not for
+# pull requests: for one of those, or to go on after the last attempt, start
+# this workflow by hand with the id of the run (the number in its URL).
+#
+# GitHub reads this file from main only.
+
+name: Retry macOS wheels
+
+run-name: Retry macOS wheels (run ${{ inputs.run_id || github.event.workflow_run.id }})
+
+on:
+  workflow_run:
+    workflows: [Build and Publish to PyPI]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: 'Id of the "Build and Publish to PyPI" run'
+        type: string
+        required: true
+      last_attempt:
+        description: 'Give up after this attempt. Empty = 11 more than so far.'
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  retry:
+    name: Retry if no macOS machine
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.repository == 'anuga-community/anuga_core' &&
+       github.event.workflow_run.conclusion == 'failure' &&
+       github.event.workflow_run.event != 'pull_request')
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      actions: write      # to start the job, and this workflow, again
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Wait, and start the macOS job again
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ inputs.run_id || github.event.workflow_run.id }}
+          LAST: ${{ inputs.last_attempt }}
+        run: bash .github/scripts/retry_macos_wheels.sh "$RUN_ID" "$LAST"
