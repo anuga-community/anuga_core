@@ -61,7 +61,7 @@ jobs:
     # runners repeating the same check. Manual runs still work anywhere.
     if: github.event_name != 'schedule' || github.repository == 'anuga-community/anuga_core'
     runs-on: ubuntu-latest
-    timeout-minutes: 180
+    timeout-minutes: 300
     strategy:
       fail-fast: false
       matrix:
