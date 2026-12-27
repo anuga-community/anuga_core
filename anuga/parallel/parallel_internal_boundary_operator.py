@@ -2,9 +2,10 @@
 import anuga
 import math
 import numpy
-from numpy.linalg import solve
-import scipy
-import scipy.optimize as sco
+
+from anuga.geometry.polygon import line_length
+from anuga.structures.internal_boundary_operator import (distance_to_line,
+                                                         solve_discharge)
 
 #from anuga.structures.boyd_box_operator import boyd_box_function
 
@@ -105,6 +106,14 @@ class Parallel_Internal_boundary_operator(Parallel_Structure_operator):
         self.case = 'N/A'
         self.driving_energy = 0.0
         self.delta_total_energy = 0.0
+
+        # Discharge whose effect has reached the enquiry points
+        self.felt_Q = 0.
+        # (an exchange line may have two more points, giving its direction)
+        lines = [line[:2] for line in self.exchange_lines]
+        self.line_lengths = [line_length(line) for line in lines]
+        self.enquiry_distances = [distance_to_line(p, line) for p, line
+                                  in zip(self.enquiry_points, lines)]
 
         # Allow 'smoothing ' of  discharge
         self.smoothing_timescale = 0.
@@ -291,21 +300,9 @@ class Parallel_Internal_boundary_operator(Parallel_Structure_operator):
 
 
     def discharge_routine_implicit(self):
-        """
-            Uses semi-implicit discharge estimation:
-              Discharge = (1-theta)*Q(H0, T0) + theta*Q(H0 + delta_H, T0+delta_T))
-            where H0 = headwater stage, T0 = tailwater stage, delta_H = change in
-            headwater stage over a timestep, delta_T = change in tailwater stage over a
-            timestep, and Q is the discharge function, and theta is a constant in
-            [0,1] determining the degree of implicitness (currently hardcoded).
+        """Estimate discharge implicitly, on the master processor.
 
-            Note this is effectively assuming:
-            1) Q is a function of stage, not energy (so we can relate mass change directly to delta_H, delta_T). We
-               could generalise it to the energy case ok.
-            2) The stage is computed on the exchange line (or the change in
-                stage at the enquiry point is effectively the same as that on the exchange
-                line)
-
+        See solve_discharge in anuga.structures.internal_boundary_operator.
         """
 
         from anuga.utilities import parallel_abstraction as pypar
@@ -331,26 +328,32 @@ class Parallel_Internal_boundary_operator(Parallel_Structure_operator):
             if self.myid == self.enquiry_proc[0]:
                 enq_total_energy0 = self.inlets[0].get_enquiry_total_energy()
                 enq_stage0 = self.inlets[0].get_enquiry_stage()
+                enq_depth0 = self.inlets[0].get_enquiry_water_depth()
             else:
                 enq_total_energy0 = pypar.receive(self.enquiry_proc[0])
                 enq_stage0 = pypar.receive(self.enquiry_proc[0])
+                enq_depth0 = pypar.receive(self.enquiry_proc[0])
 
 
             if self.myid == self.enquiry_proc[1]:
                 enq_total_energy1 = self.inlets[1].get_enquiry_total_energy()
                 enq_stage1 = self.inlets[1].get_enquiry_stage()
+                enq_depth1 = self.inlets[1].get_enquiry_water_depth()
             else:
                 enq_total_energy1 = pypar.receive(self.enquiry_proc[1])
                 enq_stage1 = pypar.receive(self.enquiry_proc[1])
+                enq_depth1 = pypar.receive(self.enquiry_proc[1])
 
         else:
             if self.myid == self.enquiry_proc[0]:
                 pypar.send(self.inlets[0].get_enquiry_total_energy(), self.master_proc)
                 pypar.send(self.inlets[0].get_enquiry_stage(), self.master_proc)
+                pypar.send(self.inlets[0].get_enquiry_water_depth(), self.master_proc)
 
             if self.myid == self.enquiry_proc[1]:
                 pypar.send(self.inlets[1].get_enquiry_total_energy(), self.master_proc)
                 pypar.send(self.inlets[1].get_enquiry_stage(), self.master_proc)
+                pypar.send(self.inlets[1].get_enquiry_water_depth(), self.master_proc)
 
         # Send inlet areas to the master proc. FIXME: Inlet areas don't change
         # -- perhaps we could just do this once?
@@ -391,28 +394,12 @@ class Parallel_Internal_boundary_operator(Parallel_Structure_operator):
             self.driving_energy = max(E0, E1)
 
 
-            Q0 = self.internal_boundary_function(E0, E1)
             dt = self.domain.get_timestep()
 
-            if dt > 0.:
-                # Key constants for iterative solution
-                theta = 1.0
-                sol = numpy.array([0., 0.]) # estimate of (delta_H, delta_T)
-                areas = numpy.array([area0, area1])
-
-                # Use scipy root finding
-                def F_to_solve(sol):
-                    Q1 =  self.internal_boundary_function(E0 + sol[0], E1 + sol[1])
-                    discharge = (1-theta)*Q0 + theta*Q1
-                    output = sol*areas - discharge*dt*numpy.array([-1., 1.])
-                    return(output)
-
-                final_sol = sco.root(F_to_solve, sol, method='lm').x
-                Q1 =  self.internal_boundary_function(E0 + final_sol[0], E1 + final_sol[1])
-                Q = (1.0-theta)*Q0 + theta*Q1
-
-            else:
-                Q = Q0
+            Q, self.felt_Q = solve_discharge(
+                self.internal_boundary_function, E0, E1,
+                enq_depth0, enq_depth1, self.line_lengths, [area0, area1],
+                self.enquiry_distances, self.felt_Q, dt, self.domain.g)
 
             # Smooth discharge
             if dt > 0.:

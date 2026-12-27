@@ -67,6 +67,7 @@ def _operator_state(domain):
     # are what anuga.Boyd_box_operator etc. return, also in a serial run.
     inlet = (('total_applied_volume', 'total_requested_volume'), ())
     structure = (STRUCTURE_STATE, ())
+    internal_boundary = (STRUCTURE_STATE + ('felt_Q',), ())
     known = {
         Rate_operator: (('cumulative_influx',), ()),
         Circular_rate_operator: (('cumulative_influx',), ()),
@@ -76,11 +77,11 @@ def _operator_state(domain):
         Boyd_box_operator: structure,
         Boyd_pipe_operator: structure,
         Weir_orifice_trapezoid_operator: structure,
-        Internal_boundary_operator: structure,
+        Internal_boundary_operator: internal_boundary,
         Parallel_Boyd_box_operator: structure,
         Parallel_Boyd_pipe_operator: structure,
         Parallel_Weir_orifice_trapezoid_operator: structure,
-        Parallel_Internal_boundary_operator: structure,
+        Parallel_Internal_boundary_operator: internal_boundary,
         boundary_flux_integral_operator: (('boundary_flux_integral',), ()),
         Collect_max_quantities_operator: (('counter', '_collected'), MAXIMA),
         Kinematic_viscosity_operator: ((), ()),

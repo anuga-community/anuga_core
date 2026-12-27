@@ -2,9 +2,89 @@
 import anuga
 import math
 import numpy
-from numpy.linalg import solve
-import scipy
 import scipy.optimize as sco
+
+from anuga.geometry.polygon import line_length
+
+
+def distance_to_line(point, line):
+    """Distance from a point to the segment line[0]-line[1]."""
+
+    a, b, p = (numpy.asarray(x, dtype=float) for x in (line[0], line[1], point))
+    ab = b - a
+    s = numpy.dot(p - a, ab)/max(numpy.dot(ab, ab), 1.0e-30)
+    return numpy.linalg.norm(p - a - min(max(s, 0.0), 1.0)*ab)
+
+
+def solve_discharge(discharge_function, E0, E1, depth0, depth1,
+                    lengths, areas, distances, felt_Q, dt, g):
+    """Discharge that agrees with the levels it is about to cause.
+
+    Taking a discharge out of a channel of width L and depth h sends out a wave
+    that lowers the level by ``Q/(L*sqrt(g*h))``, or twice that where the wave
+    is reflected. It reaches an enquiry point a distance away after
+    ``distance/sqrt(g*h)``. The levels E0 and E1 therefore already show the
+    discharge ``felt_Q`` of a moment ago, but not the change since then, and
+    the discharge solves ::
+
+        Q = f(E0 - k0*(Q - felt_Q), E1 + k1*(Q - felt_Q)),  k = 2/(L*sqrt(g*h))
+
+    With 1 in place of 2 the flow can still oscillate when the enquiry points
+    are 20 m away.
+
+    Without this the operator keeps correcting for water that it has already
+    moved, and the flow oscillates (issue #603). In a steady flow
+    ``Q = felt_Q``, which gives back ``f(E0, E1)``.
+
+    lengths, areas, distances: of the exchange line, of its triangles, and from
+    the line to the enquiry point, each for both ends.
+
+    Returns Q and the new felt_Q.
+    """
+
+    Q0 = float(discharge_function(E0, E1))
+    if dt <= 0.0:
+        return Q0, felt_Q
+
+    # A dry end is about to get the flow: use its critical depth, but no more
+    # than the depth at the other end.
+    k = [0.0, 0.0]
+    travel_time = 0.0
+    depths = (depth0, depth1)
+    for i in (0, 1):
+        critical = (Q0**2/(g*lengths[i]**2))**(1.0/3.0)
+        depth = max(depths[i], min(critical, max(depths)), 1.0e-3)
+        c = math.sqrt(g*depth)
+        k[i] = 2.0/(lengths[i]*c)
+        travel_time = max(travel_time, (distances[i] + areas[i]/lengths[i])/c)
+
+    def residual(Q):
+        dQ = Q - felt_Q
+        level0, level1 = E0 - k[0]*dQ, E1 + k[1]*dQ
+        if abs(level0 - level1) < 1.0e-12*max(1.0, abs(level0)):
+            level1 = level0      # equal, but for round-off
+        return Q - float(discharge_function(level0, level1))
+
+    # For a function that rises with E0 and falls with E1 the answer lies
+    # between felt_Q and Q0. Some functions reject a headwater below the
+    # tailwater, so look first on the near side of where the levels cross.
+    Q = Q0
+    if Q0 != felt_Q:
+        near, r_near = felt_Q, felt_Q - Q0
+        crossing = felt_Q + (E0 - E1)/(k[0] + k[1])
+        ends = [Q0]
+        if (crossing - felt_Q)*(Q0 - crossing) > 0.0:
+            ends.insert(0, crossing)
+        for far in ends:
+            r_far = residual(far)
+            if r_near*r_far <= 0.0:
+                Q = sco.brentq(residual, near, far, xtol=1.0e-10)
+                break
+            near, r_near = far, r_far
+
+    felt_Q += (1.0 - math.exp(-dt/travel_time))*(Q - felt_Q)
+
+    return Q, felt_Q
 
 
 #=====================================================================
@@ -106,6 +186,14 @@ class Internal_boundary_operator(anuga.Structure_operator):
         self.case = 'N/A'
         self.driving_energy = 0.0
         self.delta_total_energy = 0.0
+
+        # Discharge whose effect has reached the enquiry points
+        self.felt_Q = 0.
+        # (an exchange line may have two more points, giving its direction)
+        lines = [line[:2] for line in self.exchange_lines]
+        self.line_lengths = [line_length(line) for line in lines]
+        self.enquiry_distances = [distance_to_line(p, line) for p, line
+                                  in zip(self.enquiry_points, lines)]
 
         # Allow 'smoothing ' of  discharge
         self.smoothing_timescale = 0.
@@ -222,20 +310,13 @@ class Internal_boundary_operator(anuga.Structure_operator):
 
 
     def discharge_routine_implicit(self):
-        """Estimate discharge semi-implicitly.
+        """Estimate discharge implicitly.
 
-        ``Discharge = (1-theta)*Q(H0, T0) + theta*Q(H0 + delta_H, T0 + delta_T)``
-        where H0 = headwater stage, T0 = tailwater stage, delta_H / delta_T are the
-        changes in headwater / tailwater stage over a timestep, Q is the discharge
-        function, and theta is a constant in [0, 1] setting the degree of
-        implicitness (currently hard-coded).
+        Allows for the change in level that the discharge causes at the enquiry
+        points, and for the time it takes to get there: see solve_discharge.
 
-        This effectively assumes:
-
-        1. Q is a function of stage, not energy (so mass change relates directly to
-           delta_H, delta_T). This could be generalised to the energy case.
-        2. The stage is computed on the exchange line (or the change in stage at the
-           enquiry point is effectively the same as on the exchange line).
+        The change in level is applied to the energy when use_velocity_head is
+        set, so the change in velocity head is left out.
         """
 
         # Compute energy head or stage at inlets 0 and 1
@@ -250,32 +331,15 @@ class Internal_boundary_operator(anuga.Structure_operator):
         self.driving_energy = max(self.inlet0_energy, self.inlet1_energy)
         self.delta_total_energy = self.inlet0_energy - self.inlet1_energy
 
-        Q0 = self.internal_boundary_function(self.inlet0_energy, self.inlet1_energy)
         dt = self.domain.get_timestep()
 
-        if dt > 0.:
-            E0 = self.inlet0_energy
-            E1 = self.inlet1_energy
-            A0 = self.inlets[0].area
-            A1 = self.inlets[1].area
-            theta = 1.0
-
-            sol = numpy.array([0., 0.]) # estimate of (delta_H, delta_T)
-            areas = numpy.array([A0, A1])
-
-            # Use scipy root finding
-            def F_to_solve(sol):
-                Q1 =  self.internal_boundary_function(E0 + sol[0], E1 + sol[1])
-                discharge = (1.0-theta)*Q0 + theta*Q1
-                # We need to find 'sol' such that 'output' is [0., 0.]
-                output = sol*areas - discharge*dt*numpy.array([-1., 1.])
-                return(output)
-
-            final_sol = sco.root(F_to_solve, sol, method='lm').x
-            Q1 =  self.internal_boundary_function(E0 + final_sol[0], E1 + final_sol[1])
-            Q = (1.0-theta)*Q0 + theta*Q1
-        else:
-            Q = Q0
+        Q, self.felt_Q = solve_discharge(
+            self.internal_boundary_function,
+            self.inlet0_energy, self.inlet1_energy,
+            self.inlets[0].get_enquiry_water_depth(),
+            self.inlets[1].get_enquiry_water_depth(),
+            self.line_lengths, [self.inlets[0].area, self.inlets[1].area],
+            self.enquiry_distances, self.felt_Q, dt, self.domain.g)
 
         # Use time-smoothed discharge if smoothing_timescale > 0.
         if dt > 0.0:
