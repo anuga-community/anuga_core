@@ -57,7 +57,7 @@ class Test_inflow_momentum_dry(unittest.TestCase):
             op = Internal_boundary_operator(d, lambda hw, tw: 20.0 if hw > tw else 0.0,
                                             end_points=[[7., 5.], [13., 5.]], width=4.0, enquiry_gap=1.0,
                                             force_constant_inlet_elevations=False, verbose=False)
-            before, after = self.one_step(op, d, 0.1)
+            before, after = self.one_step(op, d, 0.2)
         self.assertLessEqual(after, before * (1 + 1e-9))
 
     def test_culvert(self):
