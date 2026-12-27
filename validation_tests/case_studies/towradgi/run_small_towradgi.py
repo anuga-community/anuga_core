@@ -796,8 +796,8 @@ Creating domain from scratch.
         
         if myid == 0 and verbose: print ('Creating Boyd_box_operator at Branch_3_41_Angel_St_Culverts')
         losses = {'inlet':0.5, 'outlet':1.0, 'bend':0.0, 'grate':0.0, 'pier': 0.0, 'other': 0.0}
-        el0 = numpy.array([[306196.779,6194028.193] , [306192.221,6194010.807]])
-        el1 = numpy.array([[306200.154,6194018.693] , [306195.596,6194001.307]])
+        el0 = numpy.array([[306199.212,6194021.174] , [306189.788,6194017.826]])
+        el1 = numpy.array([[306202.587,6194011.674] , [306193.163,6194008.326]])
             
         culvert = Boyd_box_operator(domain,
                                     losses=losses,
