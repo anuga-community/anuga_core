@@ -233,6 +233,9 @@ static inline void gpu_compute_velocity_terms(
     }
 }
 
+// Froude number below which low_froude 2 blends back to the full dissipation
+#define LOW_FROUDE_REST_FR 1.0e-3
+
 // Compute local Froude number for low-Froude corrections
 static inline double gpu_compute_local_froude(
     anuga_int low_froude,
@@ -250,7 +253,11 @@ static inline double gpu_compute_local_froude(
         return sqrt(fmax(0.001, fmin(1.0, numerator / denominator)));
     } else if (mode == 2) {
         double fr = sqrt(numerator / denominator);
-        return sqrt(fmin(1.0, 0.01 + fmax(fr - 0.01, 0.0)));
+        double scale = sqrt(fmin(1.0, 0.01 + fmax(fr - 0.01, 0.0)));
+        // Blend to the full dissipation in still water: a scale of 0.1 is too
+        // little for DE_ader2, and round-off grows over a rough bed (#548).
+        double rest = fmax(0.0, 1.0 - fr / LOW_FROUDE_REST_FR);
+        return scale + rest * (1.0 - scale);
     } else {
         return 1.0;
     }
