@@ -14,6 +14,7 @@ python_sources = [
   'test_structure_tracers.py',
   'test_internal_boundary_functions.py',
   'test_internal_boundary_operator.py',
+  'test_internal_boundary_stability.py',
   'test_riverwall_structure.py',
   'test_structure_inlet_region_consistency.py',
   'test_structure_operator.py',

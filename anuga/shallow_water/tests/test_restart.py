@@ -157,6 +157,31 @@ def test_a_rising_culvert_flow_keeps_its_smoothing(mode):
 
 
 @pytest.mark.slow
+def test_internal_boundary_remembers_the_flow_already_felt():
+    """The operator allows for water whose effect is still on its way to the
+    enquiry points, so it must know about it after a restart."""
+
+    def make(name):
+        domain = make_domain(name, 'legacy')
+        op = anuga.Internal_boundary_operator(
+            domain, lambda hw, tw: 20.0*num.sign(hw - tw)*num.sqrt(abs(hw - tw)),
+            width=10.0, height=1.0, end_points=[[40.0, 10.0], [60.0, 10.0]],
+            enquiry_gap=8.0, verbose=False)
+        return domain, op
+
+    whole, _ = make('whole')
+    evolve(whole, 10.0)
+    first, op = make('first')
+    evolve(first, 5.0, after=lambda d: d.save_restart('run.restart'))
+    second, op2 = make('second')
+    second.load_restart('run.restart')
+    assert op.felt_Q != 0.0
+    assert op2.felt_Q == op.felt_Q
+    evolve(second, 10.0)
+    for name, value in results(whole).items():
+        num.testing.assert_array_equal(results(second)[name], value, err_msg=name)
+
+
 @pytest.mark.parametrize('mode, algorithm, viscosity', CASES)
 def test_checkpoint_continues_the_run(mode, algorithm, viscosity):
     """In mode 2 the culverts, rain and inlets of a restored domain did nothing.
