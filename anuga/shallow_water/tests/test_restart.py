@@ -156,7 +156,6 @@ def test_a_rising_culvert_flow_keeps_its_smoothing(mode):
     assert_same(continue_from_checkpoint(), expected)
 
 
-@pytest.mark.slow
 def test_internal_boundary_remembers_the_flow_already_felt():
     """The operator allows for water whose effect is still on its way to the
     enquiry points, so it must know about it after a restart."""
@@ -182,6 +181,7 @@ def test_internal_boundary_remembers_the_flow_already_felt():
         num.testing.assert_array_equal(results(second)[name], value, err_msg=name)
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize('mode, algorithm, viscosity', CASES)
 def test_checkpoint_continues_the_run(mode, algorithm, viscosity):
     """In mode 2 the culverts, rain and inlets of a restored domain did nothing.
