@@ -6,13 +6,13 @@
 name: Build and Publish to PyPI
 
 on:
-  # develop omitted: building every wheel again on merge is 15 jobs for an
+  # develop omitted: building every wheel again on merge is 14 jobs for an
   # answer we have. Publishing is gated on the release event regardless.
   push:
     branches: [main]
   # PRs into main only. A PR into develop is already built and tested on
   # Linux and Windows by conda-setup.yml, and macOS is tested nightly by
-  # macos.yml; the wheels add 15 jobs, two of them on scarce macOS runners,
+  # macos.yml; the wheels add 14 jobs, one of them on a scarce macOS runner,
   # for little more coverage.
   # Every wheel is still built before anything reaches main, and a manual
   # dispatch (publish_to=none) builds them on any branch.
@@ -204,24 +204,18 @@ jobs:
   # ---------------------------------------------------------------------------
   # Build the macOS wheels, for Apple Silicon (arm64) only.
   #
-  # Two jobs with three Python versions each, not one job per version: macOS
-  # runners are scarce, GitHub gives up on a job after about 15 minutes without
-  # one, and a release is not published until every wheel job has passed.
+  # One job for all the Python versions: macOS runners are scarce, GitHub gives
+  # up on a job after about 15 minutes without one, and a release is not
+  # published until every wheel job has passed. When no runner comes,
+  # retry-macos-wheels.yml starts this job again about every hour. It knows the
+  # job by "macos-latest" in its name.
   #
   # There are no Intel (x86_64) wheels since 2026-12: they took six more jobs.
   # An Intel Mac installs from the source distribution or with conda.
   # ---------------------------------------------------------------------------
   build-wheels-macos:
-    name: Build wheels (py${{ matrix.python-versions }}, macos-latest)
+    name: Build wheels (macos-latest)
     runs-on: macos-latest   # Apple Silicon (arm64)
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - python-versions: '3.10 3.11 3.12'
-            artifact: wheel-macos-py3.10-3.12
-          - python-versions: '3.13 3.14 3.15'
-            artifact: wheel-macos-py3.13-3.15
 
     steps:
       - uses: actions/checkout@v7
@@ -238,14 +232,14 @@ jobs:
       - name: Build, repair and check the wheels
         shell: bash -el {0}
         env:
-          PYTHON_VERSIONS: ${{ matrix.python-versions }}
+          PYTHON_VERSIONS: '3.10 3.11 3.12 3.13 3.14 3.15'
           # The oldest macOS the wheels install on: 11.0 is the first for Apple
           # Silicon. Without it they are tagged for the runner's own macOS (26
           # for ANUGA 4.2.0), and pip on an older Mac passes them over.
           MACOS_TARGET: '11.0'
         run: |
-          for v in $PYTHON_VERSIONS; do
-            echo "::group::Python $v"
+          build_wheel() {
+            local v=$1 build
             # Pin the standard (GIL) CPython ABI (see build-wheels above).
             conda create -y -n "py$v" -c conda-forge \
               "python=$v" "python_abi=$v=*_cp${v/./}" pip \
@@ -264,16 +258,30 @@ jobs:
             conda deactivate
             # In a clean environment, as for the other wheels above.
             bash .github/scripts/check_wheel.sh "$build" "$v" "dist/$v"/*.whl
+          }
+          # A version that fails does not stop the others. Not written as
+          # `( ... ) || failed=...`, which would turn off -e inside.
+          failed=
+          for v in $PYTHON_VERSIONS; do
+            echo "::group::Python $v"
+            set +e
+            ( set -e; build_wheel "$v" )
+            status=$?
+            set -e
             echo "::endgroup::"
+            if [ $status != 0 ]; then
+              echo "::error title=macOS wheel::Python $v failed"
+              failed="$failed $v"
+            fi
           done
-          # A version without a wheel has stopped the loop above.
+          [ -z "$failed" ] || { echo "Failed:$failed"; exit 1; }
           mv dist/*/*.whl dist/
           ls -l dist/*.whl
 
       - name: Upload wheel artifact
         uses: actions/upload-artifact@v7
         with:
-          name: ${{ matrix.artifact }}
+          name: wheel-macos
           path: dist/*.whl
 
   # ---------------------------------------------------------------------------
