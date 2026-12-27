@@ -276,13 +276,20 @@ modified, so conservation is preserved exactly.
   steep gradients.  Use it with DE1: with DE_ader2 so little diffusion is left
   that waves of several centimetres can grow in still water over a rough bed or
   in a narrow slot.
+  A smaller CFL number does not cure this.  In a large, slow,
+  strongly subcritical model DE_ader2 with 1 can still work well and be more
+  accurate than with 2, but compare it with a DE1 run first.
 
 * **2:** the recommended non-zero choice for problems with mixed flow regimes
   (some fast, some very slow reaches).  The smoother ramp avoids the step-change
   behaviour of mode 1 near Fr ≈ 0.001.
 
-The setting is independent of the flow algorithm and can be combined with any
-of DE0, DE1, DE_ader2, or DE2:
+The setting can be combined with any flow algorithm, but the algorithm matters
+for stability, as described above for DE1 and DE_ader2.  Avoid DE0 for still
+or slow water in channels only a few cells wide: waves of several centimetres
+can grow there even with ``low_froude`` 0, and 1 or 2 can make them larger.
+
+For example:
 
 .. code-block:: python
 
