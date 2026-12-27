@@ -5161,6 +5161,9 @@ A sediment fraction is a tracer -- so it is transported by the machinery of
         can lead to excessive damping. Set low_froude to 1 or 2 for
         flux calculations which minimize the damping in this case.
 
+        With DE_ader2 use 2: it keeps the full damping in still water (Froude
+        number below 0.001), where 1 lets round-off grow into waves.
+
         The value may also carry the flag LOW_FROUDE_TANGENTIAL_UPWIND
         (e.g. ``LOW_FROUDE_1 | LOW_FROUDE_TANGENTIAL_UPWIND``); see
         set_tangential_upwind. The value is stored as given, so passing a

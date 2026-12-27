@@ -259,7 +259,8 @@ The ``low_froude`` setting reduces the momentum diffusion term by a factor
      - ``LOW_FROUDE_2``
      - ``local_fr = sqrt(clamp(Fr², 0.01, 1.0))`` with smooth floor —
        stays at 0.1 for Fr < 0.01 then ramps smoothly to 1.0;
-       gentler and recommended for mixed-regime problems
+       gentler and recommended for mixed-regime problems. Below
+       Fr = 0.001 it blends back to 1.0, so that still water stays still
 
 Only the **momentum** diffusion terms are scaled; the **mass** flux is never
 modified, so conservation is preserved exactly.
@@ -272,7 +273,9 @@ modified, so conservation is preserved exactly.
 * **1:** strongly subcritical flows where Fr stays well below 0.1 throughout
   (e.g., estuarine hydraulics, slow tidal inundation).  The aggressive clamping
   provides maximum diffusion reduction but can introduce mild oscillations near
-  steep gradients.
+  steep gradients.  Use it with DE1: with DE_ader2 so little diffusion is left
+  that waves of several centimetres can grow in still water over a rough bed or
+  in a narrow slot.
 
 * **2:** the recommended non-zero choice for problems with mixed flow regimes
   (some fast, some very slow reaches).  The smoother ramp avoids the step-change
