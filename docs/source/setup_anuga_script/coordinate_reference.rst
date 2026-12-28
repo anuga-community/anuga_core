@@ -29,6 +29,26 @@ Coordinates stored in a SWW file are **relative** to the geo-reference
 origin.  To recover absolute coordinates, add ``xllcorner`` / ``yllcorner``
 back to the mesh x / y arrays.
 
+The same applies inside a script.  A function passed to ``set_quantity``
+receives **relative** x and y, whatever the ``location``, and so do
+``domain.centroid_coordinates`` and ``domain.get_centroid_coordinates()``.
+``create_domain_from_regions`` normally puts the origin at the lower-left
+corner of the region, so the difference can be large.  To write a function in
+absolute coordinates, add the origin back:
+
+.. code-block:: python
+
+    x0 = domain.geo_reference.get_xllcorner()
+    y0 = domain.geo_reference.get_yllcorner()
+
+    def bed(x, y):
+        return my_bed(x + x0, y + y0)      # my_bed uses absolute coordinates
+
+    domain.set_quantity('elevation', bed, location='centroids')
+
+``domain.get_centroid_coordinates(absolute=True)`` gives the absolute centroid
+coordinates directly.
+
 ---
 
 WGS84 UTM (the common case)

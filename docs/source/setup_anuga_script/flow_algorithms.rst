@@ -265,6 +265,9 @@ The ``low_froude`` setting reduces the momentum diffusion term by a factor
 Only the **momentum** diffusion terms are scaled; the **mass** flux is never
 modified, so conservation is preserved exactly.
 
+Call ``set_flow_algorithm`` first.  It resets ``low_froude`` and tangential
+upwinding to their defaults, and warns if that discards a setting.
+
 **When to use it**
 
 Use **0** (the default) unless numerical diffusion is clearly spoiling a slow
@@ -350,6 +353,13 @@ mode:
     domain.set_low_froude(anuga.LOW_FROUDE_1 | anuga.LOW_FROUDE_TANGENTIAL_UPWIND)
 
 It is off by default.
+
+For rivers and channels controlled by bed friction, tangential upwinding with
+``low_froude`` 1 can remove much of this extra resistance.  Compare the results
+with a run on the default settings, and check the roughness again: values
+calibrated on the default settings may have been making up for the numerical
+drag, and may be too low.  The advice above on where not to use ``low_froude``
+still applies.
 
 
 .. seealso::
