@@ -898,6 +898,9 @@ class Quantity:
           each of length N and returns an array also of length N.
           The function will be evaluated at points determined by
           location and indices in the underlying mesh.
+          x and y are relative to the domain's origin (its geo_reference),
+          not absolute coordinates. To use absolute coordinates, add
+          domain.geo_reference.get_xllcorner() and get_yllcorner().
 
         geospatial_data:
           Arbitrary geo spatial dataset in the form of the class
@@ -1302,7 +1305,8 @@ class Quantity:
 
         Input::
 
-            f: x, y -> z Function where x, y and z are arrays
+            f: x, y -> z Function where x, y and z are arrays. x and y are
+               relative to the domain's origin, not absolute coordinates.
             location: Where values are to be stored.
                       Permissible options are: vertices, centroid,
                       unique vertices

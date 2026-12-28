@@ -2,6 +2,7 @@
 upwinded with the mass flux instead of being diffused at the gravity-wave
 speed."""
 
+import warnings
 import numpy as num
 import pytest
 
@@ -72,6 +73,31 @@ def test_domain_api():
     assert domain.get_tangential_upwind()
     with pytest.raises(AssertionError):
         domain.set_low_froude(3)
+
+
+def test_set_flow_algorithm_warns_if_it_discards_low_froude():
+    domain = anuga.rectangular_cross_domain(2, 2)
+    with warnings.catch_warnings():
+        warnings.simplefilter('error')
+        domain.set_flow_algorithm('DE1')      # nothing to lose, no warning
+    domain.set_low_froude(LOW_FROUDE_1)
+    domain.set_tangential_upwind()
+    with pytest.warns(UserWarning, match='reset low_froude'):
+        domain.set_flow_algorithm('DE0')
+    assert domain.low_froude == 0
+
+
+def test_quantity_function_gets_relative_coordinates():
+    domain = anuga.create_domain_from_regions(
+        [[1000., 2000.], [1010., 2000.], [1010., 2010.], [1000., 2010.]],
+        boundary_tags={'wall': [0, 1, 2, 3]}, maximum_triangle_area=20.)
+    assert domain.geo_reference.get_xllcorner() == 1000.
+    for location in ('centroids', 'vertices'):
+        domain.set_quantity('elevation', lambda x, y: x, location=location)
+        x = domain.quantities['elevation'].centroid_values
+        assert num.allclose(x, domain.get_centroid_coordinates()[:, 0])
+        assert num.allclose(
+            x + 1000., domain.get_centroid_coordinates(absolute=True)[:, 0])
 
 
 def _shear_layer(tangential_upwind, compute_mode):

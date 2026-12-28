@@ -5082,9 +5082,17 @@ A sediment fraction is a tracer -- so it is transported by the machinery of
            DE2
            DE0_7
            DE1_7
+           DE_ader2
+
+        This resets the other solver settings, including low_froude and
+        tangential upwinding, to their defaults, so call it before
+        set_low_froude and set_tangential_upwind. A warning is given if it
+        discards a low_froude setting.
         """
 
         algorithm = str(algorithm)
+        # Not set yet when the constructor calls this
+        old_low_froude = getattr(self, 'low_froude', 0)
 
         # Replace any dots with dashes
         algorithm = algorithm.replace('.', '_')
@@ -5118,6 +5126,13 @@ A sediment fraction is a tracer -- so it is transported by the machinery of
         if self.flow_algorithm == 'DE_ader2':
             self._set_DE_ader2_defaults()
 
+        if old_low_froude != 0 and self.low_froude != old_low_froude:
+            warnings.warn(
+                f'set_flow_algorithm reset low_froude from {old_low_froude} '
+                f'to {self.low_froude} (this value includes the tangential '
+                'upwinding flag). Call set_low_froude and '
+                'set_tangential_upwind after set_flow_algorithm.',
+                stacklevel=2)
 
     def get_flow_algorithm(self) -> str:
         """
