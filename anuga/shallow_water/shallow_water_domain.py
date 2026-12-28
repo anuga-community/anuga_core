@@ -5157,9 +5157,15 @@ A sediment fraction is a tracer -- so it is transported by the machinery of
             self.extrapolate_velocity_second_order = False
 
     def set_low_froude(self, low_froude: int = 0) -> None:
-        """ For low Froude problems the standard flux calculations
-        can lead to excessive damping. Set low_froude to 1 or 2 for
-        flux calculations which minimize the damping in this case.
+        """ Reduce the numerical damping of momentum in slow flow.
+
+        Keep the default 0 unless numerical damping is clearly spoiling a
+        slow flow controlled by bed friction, such as the water levels along
+        a flat tidal river. Then 1 or 2 reduce the damping (1 the most);
+        compare the results with a low_froude 0 run.
+
+        Do not use 1 or 2 for tsunami, tides or other waves in deep water,
+        or where friction is small: spurious waves are then left undamped.
 
         With DE_ader2 use 2: it keeps the full damping in still water (Froude
         number below 0.001), where 1 lets round-off grow into waves.
