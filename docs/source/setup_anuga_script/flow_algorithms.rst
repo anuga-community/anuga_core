@@ -238,8 +238,8 @@ The ``low_froude`` setting reduces the momentum diffusion term by a factor
 .. code-block:: python
 
     domain.set_low_froude(0)   # default — no correction
-    domain.set_low_froude(1)   # aggressive clamping for strongly subcritical flows
-    domain.set_low_froude(2)   # smooth scaling, recommended for tidal / estuary
+    domain.set_low_froude(1)   # strongest reduction
+    domain.set_low_froude(2)   # smoother, weaker reduction
 
 .. list-table::
    :header-rows: 1
@@ -259,7 +259,7 @@ The ``low_froude`` setting reduces the momentum diffusion term by a factor
      - ``LOW_FROUDE_2``
      - ``local_fr = sqrt(clamp(Fr², 0.01, 1.0))`` with smooth floor —
        stays at 0.1 for Fr < 0.01 then ramps smoothly to 1.0;
-       gentler and recommended for mixed-regime problems. Below
+       gentler than 1. Below
        Fr = 0.001 it blends back to 1.0, so that still water stays still
 
 Only the **momentum** diffusion terms are scaled; the **mass** flux is never
@@ -267,27 +267,53 @@ modified, so conservation is preserved exactly.
 
 **When to use it**
 
-* **0 (default):** suitable for most coastal, flood, and dam-break problems
-  where the flow regularly passes through or near critical (Fr ≈ 1).
+Use **0** (the default) unless numerical diffusion is clearly spoiling a slow
+flow that is controlled by bed friction, for example when the modelled water
+levels along a flat tidal river are too high.  In that setting 1 or 2 can bring
+the levels much closer to the observed ones, and friction damps the waves that
+the reduced diffusion leaves behind.
 
-* **1:** strongly subcritical flows where Fr stays well below 0.1 throughout
-  (e.g., estuarine hydraulics, slow tidal inundation).  The aggressive clamping
-  provides maximum diffusion reduction but can introduce mild oscillations near
-  steep gradients.  Use it with DE1: with DE_ader2 so little diffusion is left
-  that waves of several centimetres can grow in still water over a rough bed or
-  in a narrow slot.
-  A smaller CFL number does not cure this.  In a large, slow,
-  strongly subcritical model DE_ader2 with 1 can still work well and be more
-  accurate than with 2, but compare it with a DE1 run first.
+Do not use 1 or 2 for tsunami, tides or other waves in deep water, or wherever
+friction is small.  The diffusion that they remove is also what damps spurious
+short waves, and in the validation tests those waves then grow:
 
-* **2:** the recommended non-zero choice for problems with mixed flow regimes
-  (some fast, some very slow reaches).  The smoother ramp avoids the step-change
-  behaviour of mode 1 near Fr ≈ 0.001.
+.. list-table::
+   :header-rows: 1
+   :widths: 40 12 12 12 12 12
 
-The setting can be combined with any flow algorithm, but the algorithm matters
-for stability, as described above for DE1 and DE_ader2.  Avoid DE0 for still
-or slow water in channels only a few cells wide: waves of several centimetres
-can grow there even with ``low_froude`` 0, and 1 or 2 can make them larger.
+   * - Test
+     - DE1, 0
+     - DE1, 1
+     - DE1, 2
+     - DE_ader2, 1
+     - DE_ader2, 2
+   * - Periodic waves on a sloping beach, largest level error (limit 1%)
+     - 0.2%
+     - 18%
+     - 4.5%
+     - 77%
+     - 4.5%
+   * - Moving sand hump, bed error (limit 10%)
+     - 5.5%
+     - 48%
+     - 6.1%
+     - fails
+     - 6.1%
+
+With 2 the sand hump test still fails its checks that the bed volume is
+conserved and that the flat bed stays flat.
+
+If you do use 1 or 2:
+
+* Always compare the results with a ``low_froude`` 0 run of the same model.
+
+* With DE_ader2 use 2, not 1.  With 1 so little diffusion is left that waves of
+  several centimetres can grow in still water over a rough bed or in a narrow
+  slot, and a smaller CFL number does not cure this.
+
+* Avoid DE0 for still or slow water in channels only a few cells wide: waves of
+  several centimetres can grow there even with ``low_froude`` 0, and 1 or 2 can
+  make them larger.
 
 For example:
 
