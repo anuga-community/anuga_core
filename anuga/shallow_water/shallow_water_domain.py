@@ -3996,7 +3996,10 @@ A sediment fraction is a tracer -- so it is transported by the machinery of
 
         self._set_config_defaults()
 
-        self.set_cfl(1.0)
+        # 0.95, not DE1's 1.0.  In a slot two or three cells wide a small
+        # disturbance of still water dies out at 1.0 but grows at 1.02, so 1.0
+        # leaves little room for meshes worse than the ones tested (#548).
+        self.set_cfl(0.95)
         self.set_use_kinematic_viscosity(False)
         self.set_timestepping_method('ader2')
 
@@ -5073,7 +5076,7 @@ A sediment fraction is a tracer -- so it is transported by the machinery of
 
 
 
-    def set_flow_algorithm(self, algorithm: str = 'DE0') -> None:
+    def set_flow_algorithm(self, algorithm: str | None = None) -> None:
         """Set combination of slope limiting and time stepping
 
         Currently
@@ -5084,11 +5087,17 @@ A sediment fraction is a tracer -- so it is transported by the machinery of
            DE1_7
            DE_ader2
 
+        With no argument the default is used: flow_algorithm in
+        anuga/config.py, which is DE0.
+
         This resets the other solver settings, including low_froude and
         tangential upwinding, to their defaults, so call it before
         set_low_froude and set_tangential_upwind. A warning is given if it
         discards a low_froude setting.
         """
+
+        if algorithm is None:
+            from anuga.config import flow_algorithm as algorithm
 
         algorithm = str(algorithm)
         # Not set yet when the constructor calls this

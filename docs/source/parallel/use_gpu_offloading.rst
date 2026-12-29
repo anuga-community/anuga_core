@@ -128,6 +128,8 @@ The GPU backend supports the DE (discontinuous elevation) solver family only.
 +-------------------+-----------------+
 | ``'DE1'``         | ✓ Full          |
 +-------------------+-----------------+
+| ``'DE_ader2'``    | ✓ Full          |
++-------------------+-----------------+
 | ``'DE2'`` (RK3)   | ✓ Full (SSP-RK3)|
 +-------------------+-----------------+
 | ``'1_5'``, etc.   | ✗ CPU only      |
