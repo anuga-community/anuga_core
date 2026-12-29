@@ -9,6 +9,8 @@ Runs two groups of validation tests:
 2. test_regression_*.py  — pytest-regressions baseline checks (behaviour_only)
    Run via  pytest test_regression_*.py
    On first run use --force-regen to generate the baseline .csv files.
+   The baselines are for DE1, and these tests always run DE1, so they are
+   left out when -alg asks for another algorithm.
 
 --shard K/N runs every N-th case, starting from the K-th: the N shards
 together run each case exactly once. The nightly workflow uses it to spread
@@ -100,6 +102,15 @@ regression_dirs = {p for p, f, r in all_tests if r == 'pytest'}
 all_tests = [t for t in all_tests
              if not (t[2] == 'python' and t[0] in regression_dirs)]
 
+# The regression baselines are DE1 results and behaviour_only/conftest.py runs
+# DE1 whatever -alg says. With another algorithm they would only repeat the DE1
+# run and be counted as passes of the algorithm that was asked for.
+n_regression_skipped = 0
+if str(anuga_args.alg) != 'DE1':
+    n_all = len(all_tests)
+    all_tests = [t for t in all_tests if t[2] != 'pytest']
+    n_regression_skipped = n_all - len(all_tests)
+
 all_tests.sort()
 
 # One shard of the sorted list. Taking every N-th case, not a block of them,
@@ -125,6 +136,9 @@ print('and some may require memory in the order of 8-16GB       ')
 if not anuga_args.long:
     print('(skipping long cases: %s; pass -l/--long to include)'
           % ', '.join(long_dirs))
+if n_regression_skipped:
+    print('(skipping %d regression baseline tests: their baselines are for DE1, not %s)'
+          % (n_regression_skipped, anuga_args.alg))
 if shard is not None:
     print('Shard %d of %d: %d of the %d cases'
           % (shard[0], shard[1], len(all_tests), n_all_tests))
