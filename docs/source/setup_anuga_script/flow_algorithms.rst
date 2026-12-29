@@ -39,7 +39,7 @@ Quick comparison
      - 2
      - 1.0
      - 1.0 (full)
-     - **General-purpose default — robust and accurate**
+     - **General-purpose choice — robust and accurate**
    * - ``DE_ader2``
      - 2nd
      - 1
@@ -87,9 +87,19 @@ Recommendation
      bed the solver reconstructs (``z = w - h``) comes out flatter than the
      real one and gravity drives the flow less hard.
 
+  .. warning::
+
+     **DE0 can go unstable in still water.**  ANUGA uses DE0 if a script does
+     not call ``set_flow_algorithm``.  On some meshes a very small disturbance
+     (1 × 10\ :sup:`−8` m) of a lake at rest then grows until the run blows
+     up.  It happens in narrow channels two or three cells wide, and also over
+     a flat bed on the mesh made by ``rectangular``.  Lowering the CFL factor
+     helps, but the hardest cases needed 0.2, which loses DE0's speed.  DE1 and
+     ``DE_ader2`` stay still on all of these meshes at their default CFL.
+
   .. note::
 
-     **Do not "fix" this by raising DE0's β.**  The reduced β is not a
+     **Do not "fix" the wave damping by raising DE0's β.**  The reduced β is not a
      conservative preference, it is what keeps forward Euler stable.  Run with
      β = 1.0, DE0:
 
@@ -116,6 +126,15 @@ Recommendation
   step (50% more expensive than DE1) for only marginal accuracy gains in the
   smooth-solution regime typical of shallow water problems.  Reserve it for
   specialised studies where 3rd-order temporal accuracy is demonstrably needed.
+
+Keep the CFL factor at or below 1
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``set_cfl`` changes the CFL factor.  Do not raise it above the default of 1.0
+for DE1 and DE_ader2.  There is almost no margin on the most difficult meshes:
+in still water in a narrow channel, a disturbance of 1 × 10\ :sup:`−8` m dies
+away at 1.0 but grows to several millimetres at 1.02 with DE_ader2 and at 1.05
+with DE1.
 
 
 Algorithm details
