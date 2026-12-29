@@ -62,9 +62,9 @@ if (gpu_available() and anuga.gpu_offload_supported()
     pytest.skip(_skip_reason, allow_module_level=True)
 
 
-def _build(mode):
+def _build(mode, alg='DE0'):
     d = rectangular_cross_domain(NXY, NXY, len1=LEN, len2=LEN)
-    d.set_flow_algorithm('DE0')
+    d.set_flow_algorithm(alg)
     d.set_low_froude(0)
     d.store = False
     d.set_quantity('elevation', 0.0)
@@ -367,3 +367,23 @@ def test_the_tracer_maxima_reach_the_sww_in_mode_2(tmp_path):
     assert np.ptp(device[0]) > 1e-6, 'the maximum field is flat; this proves nothing'
     assert np.allclose(stored, device[0], atol=1e-6), \
         'the stored tracer maximum is not the device maximum'
+
+
+def test_the_modes_agree_with_the_ader2_tracer_predictor():
+    """Mode 1 runs the predictor as its own kernel, mode 2 fused into the edge
+    pass; the two copies must stay the same."""
+    if not gpu_available():
+        pytest.skip('GPU OpenMP interface not available: %s' % _gpu_error)
+    from anuga.shallow_water.sw_domain_gpu_ext import sync_to_device
+
+    cpu = _build(1, 'DE_ader2')
+    gpu = _build(2, 'DE_ader2')
+    assert gpu.multiprocessor_mode == 2
+    sync_to_device(gpu.gpu_interface.gpu_dom)
+    for d in (cpu, gpu):
+        d.evolve_to_end(finaltime=FINALTIME)
+    np.testing.assert_allclose(gpu.tracer_centroid_values,
+                               cpu.tracer_centroid_values, atol=1e-9)
+    # ... and the wedge has moved, so there was something to compare
+    x = cpu.centroid_coordinates[:, 0]
+    assert cpu.tracer_centroid_values[1][x > LEN / 2].max() > 0.1

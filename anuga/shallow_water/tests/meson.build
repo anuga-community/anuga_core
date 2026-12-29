@@ -29,6 +29,7 @@ python_sources = [
 'test_nvc_header_guard.py',
 'test_water_volume_region.py',
 'test_tracers.py',
+'test_tracers_ader2.py',
 'test_tangential_upwind.py',
 'test_tracers_boundary.py',
 'test_tracers_sww.py',
