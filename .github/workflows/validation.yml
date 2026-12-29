@@ -12,7 +12,10 @@
 # --shard K/3). In one job it took 130 to 180 minutes with DE1, against a
 # 180 minute limit, and DE2 did not finish; a shard takes under an hour.
 #
-# Runs on Linux only, one Python, both long-lived branches. The HEC-RAS bridge
+# Runs on Linux only, one Python, both long-lived branches with DE1. develop
+# is also run with DE_ader2, the proposed next default (#610); main joins once
+# a release carries the DE_ader2 tracer fix (#612). The behaviour cases have
+# DE1 baselines and are left out of the DE_ader2 run. The HEC-RAS bridge
 # and weir behaviour cases (>100 s each) are included on the schedule and
 # optional on a manual run. Results and the plots each case writes are kept
 # as an artifact for two weeks, so a failure can be looked at without a rerun.
@@ -55,7 +58,7 @@ concurrency:
 
 jobs:
   validate:
-    name: validate (${{ matrix.ref }}, ${{ matrix.shard }}/3)
+    name: validate (${{ matrix.run.ref }}, ${{ matrix.run.alg }}, ${{ matrix.shard }}/3)
     # Nightly runs belong to anuga-community only; mirrors such as
     # GeoscienceAustralia carry this file but should not spend an hour of
     # runners repeating the same check. Manual runs still work anywhere.
@@ -65,9 +68,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Manual runs validate the one ref asked for; the schedule covers both
-        # long-lived branches.
-        ref: ${{ fromJSON(github.event_name == 'workflow_dispatch' && format('["{0}"]', inputs.ref) || '["main", "develop"]') }}
+        # Manual runs validate the one ref and algorithm asked for.
+        run: >-
+          ${{ fromJSON(github.event_name == 'workflow_dispatch'
+          && format('[{{"ref": {0}, "alg": {1}}}]', toJSON(inputs.ref), toJSON(inputs.alg))
+          || '[{"ref": "main", "alg": "DE1"}, {"ref": "develop", "alg": "DE1"}, {"ref": "develop", "alg": "DE_ader2"}]') }}
         # Each shard runs a third of the cases; change the 3 in the name, the
         # run step and the summary with this list.
         shard: [1, 2, 3]
@@ -75,14 +80,14 @@ jobs:
       OMPI_MCA_pml: ob1        # shared memory only: see conda-setup.yml
       OMPI_MCA_btl: self,sm
       PY: ${{ inputs.python_version || '3.12' }}
-      ALG: ${{ inputs.alg || 'DE1' }}
+      ALG: ${{ matrix.run.alg }}
       # Scheduled runs include the long cases; manual runs only if asked.
       LONG: ${{ github.event_name == 'schedule' || inputs.long }}
       SHARD: ${{ matrix.shard }}/3
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ matrix.ref }}
+          ref: ${{ matrix.run.ref }}
           fetch-depth: 0   # git describe needs the tags for the version
 
       - uses: conda-incubator/setup-miniconda@v4
@@ -135,7 +140,7 @@ jobs:
         shell: bash -el {0}
         run: |
           {
-            echo "## Validation (${{ matrix.ref }}, shard $SHARD, -alg $ALG, long=$LONG)"
+            echo "## Validation (${{ matrix.run.ref }}, shard $SHARD, -alg $ALG, long=$LONG)"
             echo
             echo '```'
             sed -n '/VALIDATION SUMMARY/,$p' validation_tests/validation.log || echo "(no summary: the run did not reach the end)"
@@ -149,7 +154,7 @@ jobs:
         if: always()
         id: artifact
         env:
-          REF: ${{ matrix.ref }}
+          REF: ${{ matrix.run.ref }}-${{ matrix.run.alg }}
         run: |
           safe=$(printf '%s' "$REF" | tr '/\\:*?"<>| \n\r' '-')
           echo "name=validation-${safe}-shard${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}" >> "$GITHUB_OUTPUT"
