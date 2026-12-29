@@ -879,6 +879,7 @@ class Test_Shallow_Water(unittest.TestCase):
 
         # Create shallow water domain
         domain = Domain(points, vertices, boundary)
+        domain.set_flow_algorithm('DE0')  # the stored values are DE0's
         domain.smooth = False
         domain.default_order = 1
 
@@ -940,6 +941,7 @@ class Test_Shallow_Water(unittest.TestCase):
 
         # Create shallow water domain
         domain = Domain(points, vertices, boundary)
+        domain.set_flow_algorithm('DE0')  # the stored values are DE0's
         domain.smooth = False
         domain.default_order = 1
 
@@ -1093,6 +1095,7 @@ class Test_Shallow_Water(unittest.TestCase):
 
         # Create shallow water domain
         domain = Domain(points, vertices, boundary)
+        domain.set_flow_algorithm('DE0')  # the stored values are DE0's
 
         domain.set_low_froude(0)
 
@@ -1192,6 +1195,7 @@ class Test_Shallow_Water(unittest.TestCase):
 
         #Create shallow water domain
         domain = Domain(points, vertices, boundary)
+        domain.set_flow_algorithm('DE0')  # the stored values are DE0's
 
         #domain.set_compute_fluxes_method('original')
 
@@ -1291,6 +1295,7 @@ class Test_Shallow_Water(unittest.TestCase):
 
         # Create shallow water domain
         domain = Domain(points, vertices, boundary)
+        domain.set_flow_algorithm('DE0')  # the stored values are DE0's
 
         #domain.set_compute_fluxes_method('original')
 
@@ -1444,6 +1449,7 @@ class Test_Shallow_Water(unittest.TestCase):
 
         # Create shallow water domain
         domain = Domain(points, vertices, boundary)
+        domain.set_flow_algorithm('DE0')  # the stored values are DE0's
         domain.smooth = False
         domain.default_order = 2
         domain.beta_w = 0.9

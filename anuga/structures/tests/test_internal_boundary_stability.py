@@ -110,6 +110,14 @@ def test_solve_does_not_reverse_the_levels(E0):
     assert 0.0 < Q <= orifice(E0, 2.0)
 
 
+@pytest.mark.parametrize('felt_Q', [-2.584906333342818e-10, 1.0e-10, 0.0])
+@pytest.mark.parametrize('difference', [-4.1112313847869886e-14, 1.0e-13, 0.0])
+def test_solve_with_levels_equal_but_for_round_off(difference, felt_Q):
+    """The root finder must not be given a bracket without a change of sign."""
+    Q, felt = solve(orifice, 2.0 + difference, 2.0, felt_Q)
+    assert abs(Q) < 1.0e-3 and abs(felt) < 1.0e-3
+
+
 def test_solve_with_dry_ends():
     Q, felt = solve(orifice, 2.0, 0.0, 0.0, depths=(2.0, 0.0))
     assert 0.0 < Q < orifice(2.0, 0.0)

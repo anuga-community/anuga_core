@@ -1,3 +1,32 @@
+# Unreleased
+
+## Coming in ANUGA 5.0
+
+* The default flow algorithm is planned to change from `DE0` to `DE_ader2`
+  (#610), which will change the results of scripts that do not choose one. To
+  keep such a script on `DE0`, call this before any other solver setting:
+
+  ```python
+  domain.set_flow_algorithm('DE0')
+  ```
+
+## Changes in results
+
+* `DE_ader2` now has a CFL factor of 0.95; it was 1.0. This leaves a margin below
+  the point, just above 1.0, where small disturbances of still water start to
+  grow in narrow channels (#548). Runs take about 5% more steps. For the earlier
+  value, call `domain.set_cfl(1.0)` after `set_flow_algorithm`.
+
+## Changes
+
+* `flow_algorithm` in `anuga/config.py` now sets the default flow algorithm, still
+  `DE0`. Before, it was not read.
+
+## Fixes
+
+* `Internal_boundary_operator` could stop with "f(a) and f(b) must have different
+  signs" when the water levels at its two ends were equal but for round-off.
+
 # ANUGA 4.2.0
 
 ANUGA 4.2.0 adds **meshes sized from a DEM's flow paths**, a

@@ -3059,7 +3059,7 @@ class Test_Sww2Dem(unittest.TestCase):
                     20, 10, len1=200., len2=100., origin=(307000., 6193000.))
                 domain.set_name('centroid_max')
                 domain.set_quantity('elevation',
-                                    lambda x, y: -x/100. + 0.3*num.sin(y/10.))
+                                    lambda x, y: -(x - 307000.)/100. + 0.3*num.sin(y/10.))
                 domain.set_quantity('friction', 0.03)
                 domain.set_quantity('stage', expression='elevation')
                 Br = anuga.Reflective_boundary(domain)

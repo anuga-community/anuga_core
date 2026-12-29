@@ -164,6 +164,7 @@ class Test_Shallow_Water(unittest.TestCase):
         vertices = [[1,0,2], [1,2,4], [4,2,5], [3,1,4]]
 
         domain = Domain(points, vertices)
+        domain.set_flow_algorithm('DE0')  # the stored values are DE0's
         L = domain.quantities['stage'].vertex_values
 
         def stage(x, y):
