@@ -928,6 +928,15 @@ int gpu_culvert_init(struct gpu_domain *GD,
                      int inlet_master_proc_0, int inlet_master_proc_1,
                      int is_local, int mpi_tag_base,
                      double init_smooth_Q, double init_smooth_delta_total_energy);
+// Change a registered culvert's parameters during a run (operating it as a gate,
+// say). They are used on the host only, so nothing is sent to the device.
+// Returns 0, or -1 for an unknown culvert_id.
+int gpu_culvert_set_params(struct gpu_domain *GD, int culvert_id,
+                           double width, double height, double diameter,
+                           double z1, double z2, double length,
+                           double manning, double sum_loss,
+                           double blockage, double barrels,
+                           double max_velocity, double smoothing_timescale);
 void gpu_culvert_finalize(struct gpu_domain *GD, int culvert_id);
 void gpu_culverts_finalize_all(struct gpu_domain *GD);
 int gpu_culverts_map(struct gpu_domain *GD);   // 0, or -1 if scratch could not be allocated

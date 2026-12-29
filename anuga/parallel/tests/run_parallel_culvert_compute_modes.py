@@ -2,9 +2,10 @@
 
 Run under mpiexec by test_parallel_culvert_compute_modes.py:
 
-    run_parallel_culvert_compute_modes.py MODE KIND OUTFILE
+    run_parallel_culvert_compute_modes.py MODE KIND OUTFILE [BLOCKAGE]
 
-MODE is legacy or unified, KIND is box or pipe. Two basins separated by a ridge
+MODE is legacy or unified, KIND is box or pipe. With BLOCKAGE the culvert is
+blocked by that much half way through the run. Two basins separated by a ridge
 are joined by one culvert. Distributed over three ranks, its ends land on
 different sub-domains. Writes the number of ranks, the number of ranks holding
 only part of the culvert, the water volume before and after, and the water the
@@ -21,6 +22,7 @@ from anuga.utilities.parallel_abstraction import global_except_hook
 sys.excepthook = global_except_hook
 
 mode, kind, outfile = sys.argv[1:4]
+blockage = float(sys.argv[4]) if len(sys.argv) > 4 else None
 
 L, W = 60.0, 6.0      # a strip: the partitioner cuts it across its length
 
@@ -53,7 +55,8 @@ else:
 
 v0 = d.get_water_volume()
 for t in d.evolve(yieldstep=5.0, finaltime=20.0):
-    pass
+    if t == 10.0 and blockage is not None and op is not None:
+        op.set_culvert_blockage(blockage)
 v1 = d.get_water_volume()
 
 on_master = op is not None and getattr(op, 'myid', 0) == getattr(op, 'master_proc', 0)

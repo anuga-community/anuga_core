@@ -370,7 +370,7 @@ def boyd_pipe_function(depth,
     """
 
     # Note this errors if blockage is set to 1.0 (ie 100% blockaage) and i have no idea how to fix it
-    if blockage >= 1.0:
+    if blockage >= 1.0 or barrels <= 0.0:
         Q = barrel_velocity = outlet_culvert_depth = 0.0
         flow_area = 0.00001
         case = '100 blocked culvert'

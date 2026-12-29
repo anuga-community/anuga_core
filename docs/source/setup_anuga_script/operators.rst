@@ -234,6 +234,20 @@ hydraulic structure.  They are specified by two ``end_points`` (or
         end_points=[[50.0, 5.0], [55.0, 5.0]],
     )
 
+A culvert can be changed between yield steps, for example to use it as a
+floodgate.  This works in both compute modes, on the CPU and the GPU:
+
+.. code-block:: python
+
+    for t in domain.evolve(yieldstep=60.0, finaltime=7200.0):
+        if t == 3600.0:
+            culvert.set_culvert_blockage(1.0)    # 0 is open, 1 is shut
+
+``set_culvert_width``, ``set_culvert_height`` and ``set_culvert_barrels`` work in
+the same way.
+In a parallel run, make the same call on every rank where the culvert is not
+``None``.
+
 .. autosummary::
 
    Boyd_box_operator

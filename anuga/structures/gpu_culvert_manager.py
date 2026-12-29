@@ -30,6 +30,7 @@ class GPUCulvertManager:
         self.domain = domain
         self.culvert_ids = []       # GPU-side IDs returned by init
         self.operators = []          # Python operator references (for stats)
+        self._registered_params = []  # what the C kernels hold for each one
         self._initialized = False
         self._mapped = False
 
@@ -115,6 +116,50 @@ class GPUCulvertManager:
             return False
         return not self._holds_part_of_split_inlet(op)
 
+    def _culvert_type(self, op):
+        if self._is_boyd_box(op):
+            return CULVERT_TYPE_BOX
+        if self._is_boyd_pipe(op):
+            return CULVERT_TYPE_PIPE
+        if self._is_weir_trapezoid(op):
+            return CULVERT_TYPE_WEIR_TRAPEZOID
+        raise TypeError(f"Unsupported operator type: {type(op)}")
+
+    def _params(self, op):
+        """The operator's present parameters, which a script may change in a run."""
+        culvert_type = self._culvert_type(op)
+        pipe = culvert_type == CULVERT_TYPE_PIPE
+        trapezoid = culvert_type == CULVERT_TYPE_WEIR_TRAPEZOID
+        return dict(
+            width=0.0 if pipe else op.culvert_width,
+            height=0.0 if pipe else op.culvert_height,
+            diameter=op.culvert_diameter if pipe else 0.0,
+            z1=op.culvert_z1 if trapezoid else 0.0,
+            z2=op.culvert_z2 if trapezoid else 0.0,
+            length=op.culvert_length,
+            manning=op.manning,
+            sum_loss=op.sum_loss,
+            blockage=op.culvert_blockage,
+            barrels=op.culvert_barrels,
+            max_velocity=op.max_velocity,
+            smoothing_timescale=op.smoothing_timescale,
+        )
+
+    def _refresh_params(self, ext):
+        """Pass on parameters changed since the last step (#616).
+
+        Legacy mode reads them from the operator at every step, so a culvert can
+        be operated as a gate. The C kernels keep a copy, made when the culvert
+        was registered. They use it on the host, so this moves nothing to the
+        device.
+        """
+        gpu_dom = self.domain.gpu_interface.gpu_dom
+        for i, op in enumerate(self.operators):
+            params = self._params(op)
+            if params != self._registered_params[i]:
+                ext.set_culvert_params(gpu_dom, self.culvert_ids[i], **params)
+                self._registered_params[i] = params
+
     def register_operator(self, op):
         """Register a single Boyd box/pipe operator (serial or parallel).
 
@@ -129,30 +174,7 @@ class GPUCulvertManager:
         # Import the Cython extension
         from anuga.shallow_water import sw_domain_gpu_ext as ext
 
-        # Determine culvert type and geometry
-        if self._is_boyd_box(op):
-            culvert_type = CULVERT_TYPE_BOX
-            width = op.culvert_width
-            height = op.culvert_height
-            diameter = 0.0
-            z1 = 0.0
-            z2 = 0.0
-        elif self._is_boyd_pipe(op):
-            culvert_type = CULVERT_TYPE_PIPE
-            width = 0.0
-            height = 0.0
-            diameter = op.culvert_diameter
-            z1 = 0.0
-            z2 = 0.0
-        elif self._is_weir_trapezoid(op):
-            culvert_type = CULVERT_TYPE_WEIR_TRAPEZOID
-            width = op.culvert_width
-            height = op.culvert_height
-            diameter = 0.0
-            z1 = op.culvert_z1
-            z2 = op.culvert_z2
-        else:
-            raise TypeError(f"Unsupported operator type: {type(op)}")
+        params = self._params(op)
 
         is_local = self._is_fully_local(op)
         is_parallel = hasattr(op, 'myid')
@@ -247,23 +269,12 @@ class GPUCulvertManager:
         # Register with GPU
         culvert_id = ext.init_culvert_operator(
             gpu_interface.gpu_dom,
-            culvert_type=culvert_type,
-            width=width,
-            height=height,
-            diameter=diameter,
-            z1=z1,
-            z2=z2,
-            length=op.culvert_length,
-            manning=op.manning,
-            sum_loss=op.sum_loss,
-            blockage=op.culvert_blockage if hasattr(op, 'culvert_blockage') else op.blockage,
-            barrels=op.culvert_barrels if hasattr(op, 'culvert_barrels') else op.barrels,
+            culvert_type=self._culvert_type(op),
+            **params,
             use_velocity_head=1 if op.use_velocity_head else 0,
             use_momentum_jet=1 if op.use_momentum_jet else 0,
             use_old_momentum_method=1 if getattr(op, 'use_old_momentum_method', True) else 0,
             always_use_Q_wetdry_adjustment=1 if getattr(op, 'always_use_Q_wetdry_adjustment', True) else 0,
-            max_velocity=op.max_velocity,
-            smoothing_timescale=op.smoothing_timescale,
             outward_vector_0=outward_vector_0,
             outward_vector_1=outward_vector_1,
             invert_elevation_0=invert_elev_0,
@@ -292,6 +303,7 @@ class GPUCulvertManager:
 
         self.culvert_ids.append(culvert_id)
         self.operators.append(op)
+        self._registered_params.append(params)
 
         return culvert_id
 
@@ -352,6 +364,7 @@ class GPUCulvertManager:
             self.map_to_gpu()
 
         from anuga.shallow_water import sw_domain_gpu_ext as ext
+        self._refresh_params(ext)
         timestep = self.domain.get_timestep()
         ext.apply_all_culvert_operators(
             self.domain.gpu_interface.gpu_dom, timestep)
@@ -395,6 +408,7 @@ class GPUCulvertManager:
             self._mapped = False
             self.culvert_ids.clear()
             self.operators.clear()
+            self._registered_params.clear()
 
     @property
     def num_culverts(self):

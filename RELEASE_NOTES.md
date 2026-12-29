@@ -1,3 +1,19 @@
+# Unreleased
+
+## Fixes
+
+* Culverts can be changed during a run, for example to act as a floodgate (#616,
+  reported by Rudy Van Drie).
+  * `set_culvert_blockage` set the number of barrels, and `set_culvert_z1` did
+    nothing. `set_culvert_barrels` was missing. Scripts that call
+    `set_culvert_blockage` give different results.
+  * In unified mode, which includes the GPU, changes made after the start of a
+    run were ignored.
+  * `get_culvert_width` and the similar methods returned the original value after
+    a change.
+  * A box culvert of width 0, or any culvert with no barrels, now passes no
+    water. It filled the solution with NaN.
+
 # ANUGA 4.2.0
 
 ANUGA 4.2.0 adds **meshes sized from a DEM's flow paths**, a
