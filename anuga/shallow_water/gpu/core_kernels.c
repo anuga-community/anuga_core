@@ -235,6 +235,49 @@ static inline double core_ader_friction_factor_v(double g, double eta, double zs
 }
 #pragma omp end declare target
 
+// ADER-2 predictor for the passive tracers of cell k: moves the reconstructed
+// edge concentrations t_ev to the half step with
+//
+//     dc/dt = -(u . grad c),
+//
+// the gradient being that of the limited edge values.  Without it the tracers
+// take a forward Euler step with a second-order reconstruction, which is
+// unstable at beta_tracer = 1 until the limiter catches it: a smooth steady
+// profile turns into a staircase (the 3% cross-channel spread of the sediment
+// settling basin).
+//
+// The result is held to the range of c over the cell and its neighbours, the
+// range the limiter allows the edge values, so the shift adds no new extrema
+// where a thin fast layer makes dt u large.  Uniform c has no gradient and is
+// left exactly alone.  Sources (settling, entrainment) are not included.
+#pragma omp declare target
+static inline void core_ader_tracer_shift(
+    const double * restrict t_cv, double * restrict t_ev,
+    const double * restrict t_sf, anuga_int n_tracers, anuga_int n, anuga_int k,
+    anuga_int k0, anuga_int k1, anuga_int k2, double u_c, double v_c, double dt,
+    double inv_det, double dxv0, double dyv0, double dxv1, double dyv1) {
+    const anuga_int k3 = 3 * k;
+    for (anuga_int s = 0; s < n_tracers; s++) {
+        const anuga_int off = s * n;
+        const anuga_int e = 3 * off + k3;
+        const double c = t_cv[off + k];
+        const double dc0 = t_ev[e + 0] - c;
+        const double dc1 = t_ev[e + 1] - c;
+        const double cx = inv_det * (dyv1 * dc0 - dyv0 * dc1);
+        const double cy = inv_det * (dxv0 * dc1 - dxv1 * dc0);
+        double shift = -dt * (u_c * cx + v_c * cy);
+        /* [D-5v] a sediment tracer travels at its own fraction of the speed */
+        if (t_sf != NULL) shift *= t_sf[off + k];
+        const double cn0 = t_cv[off + k0], cn1 = t_cv[off + k1], cn2 = t_cv[off + k2];
+        const double lo = fmin(c, fmin(cn0, fmin(cn1, cn2)));
+        const double hi = fmax(c, fmax(cn0, fmax(cn1, cn2)));
+        for (int i = 0; i < 3; i++) {
+            t_ev[e + i] = fmin(hi, fmax(lo, t_ev[e + i] + shift));
+        }
+    }
+}
+#pragma omp end declare target
+
 // The edge pass: the second-order reconstruction proper.  Reads the
 // neighbours' centroid values (via surrogate_neighbours), so it MUST be a
 // separate kernel launch from anything that writes centroid values -- there is
@@ -312,6 +355,7 @@ void core_extrapolate_edge_pass_on(struct domain *D, double predictor_dt,
 #ifndef CPU_ONLY_MODE
     double * restrict t_cv   = D->tracer_centroid_values;
     double * restrict t_ev   = D->tracer_edge_values;
+    double * restrict t_sf   = D->tracer_speed_factor;               // predictor tail only
 #endif
 
     // Step 2: Main extrapolation loop
@@ -715,6 +759,17 @@ void core_extrapolate_edge_pass_on(struct domain *D, double predictor_dt,
                                  + v_c*h_c*uy + u_c*h_c*vy + g_h * wx);
                 double dvh_dt = -(v_c*h_c*ux + u_c*h_c*vx + u_c*v_c*hx
                                  + 2.0*v_c*h_c*vy + v_c*v_c*hy + g_h * wy);
+
+                if (n_tracers > 0) {
+#ifdef CPU_ONLY_MODE
+                    double * restrict t_cv = D->tracer_centroid_values;
+                    double * restrict t_ev = D->tracer_edge_values;
+                    double * restrict t_sf = D->tracer_speed_factor;
+#endif
+                    core_ader_tracer_shift(t_cv, t_ev, t_sf, n_tracers, n, k,
+                                           k0, k1, sn2, u_c, v_c, predictor_dt,
+                                           inv_det, dxv0, dyv0, dxv1, dyv1);
+                }
 
                 // NOTE: bed_ev is NOT refreshed after the shift, exactly like
                 // the standalone predictor: stage and height shift by the same
@@ -4874,6 +4929,15 @@ void core_ader_ck_predictor_edge(struct domain *D, double dt) {
 
     const double seven_thirds = ANUGA_SEVEN_THIRDS;
 
+    anuga_int * restrict surrogate_neighbours = D->surrogate_neighbours;
+    const anuga_int n_tracers = D->number_of_tracers;
+    // See the note above core_compute_fluxes_central on where these are loaded.
+#ifndef CPU_ONLY_MODE
+    double * restrict t_cv = D->tracer_centroid_values;
+    double * restrict t_ev = D->tracer_edge_values;
+    double * restrict t_sf = D->tracer_speed_factor;
+#endif
+
     OMP_PARALLEL_LOOP
     for (anuga_int k = 0; k < n; k++) {
         anuga_int k3 = k * 3;
@@ -4934,6 +4998,19 @@ void core_ader_ck_predictor_edge(struct domain *D, double dt) {
                          + v_c*h_c*uy + u_c*h_c*vy + g_h * wx);
         double dvh_dt = -(v_c*h_c*ux + u_c*h_c*vx + u_c*v_c*hx
                          + 2.0*v_c*h_c*vy + v_c*v_c*hy + g_h * wy);
+
+        if (n_tracers > 0) {
+#ifdef CPU_ONLY_MODE
+            double * restrict t_cv = D->tracer_centroid_values;
+            double * restrict t_ev = D->tracer_edge_values;
+            double * restrict t_sf = D->tracer_speed_factor;
+#endif
+            core_ader_tracer_shift(t_cv, t_ev, t_sf, n_tracers, n, k,
+                                   surrogate_neighbours[k3 + 0],
+                                   surrogate_neighbours[k3 + 1],
+                                   surrogate_neighbours[k3 + 2],
+                                   u_c, v_c, dt, inv_det, dxv0, dyv0, dxv1, dyv1);
+        }
 
         // Manning drag on the half-advanced state.  The derivative terms
         // above carry the flux Jacobian and the gravity term g*h*grad(w) but

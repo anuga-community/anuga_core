@@ -134,6 +134,12 @@ rather than a silent last-writer-wins:
    domain.add_tracer('a', beta=1.0)
    domain.add_tracer('b', beta=0.0)     # ValueError: beta is shared
 
+How accurately a moving tracer is followed also depends on the flow algorithm.
+``DE1`` and ``DE_ader2`` are second order in time for tracers as well as for the
+water. ``DE0`` is first order in time, and at the default ``beta`` of 1 it can
+leave a smooth profile slightly stepped, by a few per cent from cell to cell.
+Prefer ``DE1`` or ``DE_ader2`` where tracer or sediment concentrations matter.
+
 
 Boundary concentrations
 -----------------------
