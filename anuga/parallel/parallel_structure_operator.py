@@ -901,28 +901,31 @@ class Parallel_Structure_operator(anuga.Operator):
         return self.culvert_length
 
 
+    # The values in use now: a set_culvert_* call may have changed the ones the
+    # structure was built with.
+
     def get_culvert_width(self):
-        return self.width
+        return getattr(self, 'culvert_width', self.width)
 
 
     def get_culvert_diameter(self):
-        return self.diameter
+        return getattr(self, 'culvert_diameter', self.diameter)
 
 
     def get_culvert_height(self):
-        return self.height
+        return getattr(self, 'culvert_height', self.height)
 
     def get_culvert_z1(self):
-        return self.z1
+        return getattr(self, 'culvert_z1', self.z1)
 
     def get_culvert_z2(self):
-        return self.z2
+        return getattr(self, 'culvert_z2', self.z2)
 
     def get_culvert_blockage(self):
-        return self.blockage
+        return getattr(self, 'culvert_blockage', self.blockage)
 
     def get_culvert_barrels(self):
-        return self.barrels
+        return getattr(self, 'culvert_barrels', self.barrels)
 
     def get_culvert_apron(self):
         return self.apron
@@ -944,6 +947,8 @@ class Parallel_Structure_operator(anuga.Operator):
             return self.enquiry_proc[id]
 
 
+    # In a parallel run make the same call on every rank that has the structure.
+
     def set_culvert_height(self, height):
 
         self.culvert_height = height
@@ -954,7 +959,7 @@ class Parallel_Structure_operator(anuga.Operator):
 
     def set_culvert_z1(self, z1):
 
-        self.culvet_z1 = z1
+        self.culvert_z1 = z1
 
     def set_culvert_z2(self, z2):
 
@@ -964,7 +969,7 @@ class Parallel_Structure_operator(anuga.Operator):
 
         self.culvert_blockage = blockage
 
-    def set_culvert_blockage(self, barrels):
+    def set_culvert_barrels(self, barrels):
 
         self.culvert_barrels = barrels
 

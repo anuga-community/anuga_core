@@ -50,7 +50,7 @@ void boyd_box_discharge(const struct culvert_params *p,
 
     double bf = 1.0 - blockage;
 
-    if (blockage >= 1.0) {
+    if (blockage >= 1.0 || barrels <= 0.0 || width <= 0.0) {
         *Q_out = 0.0;
         *barrel_velocity_out = 0.0;
         *outlet_culvert_depth_out = 0.0;
@@ -189,7 +189,7 @@ void boyd_pipe_discharge(const struct culvert_params *p,
     double sum_loss = p->sum_loss;
     double manning = p->manning;
 
-    if (blockage >= 1.0) {
+    if (blockage >= 1.0 || barrels <= 0.0) {
         *Q_out = 0.0;
         *barrel_velocity_out = 0.0;
         *outlet_culvert_depth_out = 0.0;
@@ -334,7 +334,7 @@ void weir_orifice_trapezoid_discharge(const struct culvert_params *p,
     double manning  = p->manning;
     double g = p->g;
 
-    if (blockage >= 1.0) {
+    if (blockage >= 1.0 || barrels <= 0.0) {
         *Q_out = 0.0;
         *barrel_velocity_out = 0.0;
         *outlet_culvert_depth_out = 0.0;
@@ -650,6 +650,32 @@ int gpu_culvert_init(struct gpu_domain *GD,
 
     CO->num_culverts++;
     return id;
+}
+
+int gpu_culvert_set_params(struct gpu_domain *GD, int culvert_id,
+                           double width, double height, double diameter,
+                           double z1, double z2, double length,
+                           double manning, double sum_loss,
+                           double blockage, double barrels,
+                           double max_velocity, double smoothing_timescale) {
+    struct culvert_operators *CO = &GD->culvert_ops;
+    if (culvert_id < 0 || culvert_id >= CO->num_culverts) {
+        return -1;
+    }
+    struct culvert_params *p = &CO->params[culvert_id];
+    p->width = width;
+    p->height = height;
+    p->diameter = diameter;
+    p->z1 = z1;
+    p->z2 = z2;
+    p->length = length;
+    p->manning = manning;
+    p->sum_loss = sum_loss;
+    p->blockage = blockage;
+    p->barrels = barrels;
+    p->max_velocity = max_velocity;
+    p->smoothing_timescale = smoothing_timescale;
+    return 0;
 }
 
 void gpu_culvert_finalize(struct gpu_domain *GD, int culvert_id) {

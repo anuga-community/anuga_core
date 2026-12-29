@@ -28,9 +28,12 @@ def _mpi_prefix(np):
     return cmd
 
 
-def _run(prefix, mode, kind, outfile):
-    result = subprocess.run(prefix + [sys.executable, run_filename, mode, kind, str(outfile)],
-                            capture_output=True, text=True, timeout=300)
+def _run(prefix, mode, kind, outfile, *blockage, threads=None):
+    env = dict(os.environ)
+    if threads:
+        env['OMP_NUM_THREADS'] = str(threads)
+    result = subprocess.run(prefix + [sys.executable, run_filename, mode, kind, str(outfile), *blockage],
+                            capture_output=True, text=True, timeout=300, env=env)
     assert result.returncode == 0, result.stdout[-3000:] + result.stderr[-3000:]
     n, partial, v0, v1, flow = outfile.read_text().split()
     return int(n), int(partial), float(v0), float(v1), float(flow)
@@ -48,5 +51,20 @@ def test_unified_matches_legacy_across_ranks(kind, tmp_path):
         assert n == 3
         assert partial >= 2          # no rank holds the whole culvert
         assert flow > 1.0
+        assert v1 == pytest.approx(v0, rel=1e-12)
+        assert flow == pytest.approx(seq[4], rel=1e-8)
+
+
+@pytest.mark.slow
+def test_culvert_shut_during_a_run_across_ranks(tmp_path):
+    """Shutting a culvert that spans ranks stops the flow in both modes (#616)."""
+    open_ = _run([], 'legacy', 'box', tmp_path / 'open.txt')
+    seq = _run([], 'legacy', 'box', tmp_path / 'seq.txt', '1.0')
+    assert 0.0 < seq[4] < 0.8*open_[4]
+    for mode in ('legacy', 'unified'):
+        n, partial, v0, v1, flow = _run(_mpi_prefix(2), mode, 'box', tmp_path / f'{mode}.txt',
+                                        '1.0', threads=2)
+        assert n == 2
+        assert partial >= 2
         assert v1 == pytest.approx(v0, rel=1e-12)
         assert flow == pytest.approx(seq[4], rel=1e-8)

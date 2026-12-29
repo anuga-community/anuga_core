@@ -489,6 +489,12 @@ cdef extern from "gpu_domain.h" nogil:
                          int inlet_master_proc_0, int inlet_master_proc_1,
                          int is_local, int mpi_tag_base,
                          double init_smooth_Q, double init_smooth_delta_total_energy)
+    int gpu_culvert_set_params(gpu_domain *GD, int culvert_id,
+                               double width, double height, double diameter,
+                               double z1, double z2, double length,
+                               double manning, double sum_loss,
+                               double blockage, double barrels,
+                               double max_velocity, double smoothing_timescale)
     void gpu_culvert_finalize(gpu_domain *GD, int culvert_id)
     void gpu_culverts_finalize_all(gpu_domain *GD)
     int gpu_culverts_map(gpu_domain *GD)
@@ -3255,6 +3261,20 @@ def init_culvert_operator(GPUDomain gpu_dom,
     if ret < 0:
         raise RuntimeError('init_culvert_operator: ' + get_last_error(gpu_dom))
     return ret
+
+
+def set_culvert_params(GPUDomain gpu_dom, int culvert_id, *,
+                       double width, double height, double diameter,
+                       double z1, double z2, double length,
+                       double manning, double sum_loss,
+                       double blockage, double barrels,
+                       double max_velocity, double smoothing_timescale):
+    """Change the parameters of a registered culvert during a run."""
+    if gpu_culvert_set_params(&gpu_dom.GD, culvert_id,
+                              width, height, diameter, z1, z2, length,
+                              manning, sum_loss, blockage, barrels,
+                              max_velocity, smoothing_timescale) != 0:
+        raise ValueError(f'no culvert with id {culvert_id}')
 
 
 def finalize_culvert_operator(GPUDomain gpu_dom, int culvert_id):

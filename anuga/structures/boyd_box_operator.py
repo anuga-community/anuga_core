@@ -347,7 +347,7 @@ def boyd_box_function(width,
 
     bf = 1 - blockage
 
-    if blockage >= 1.0:
+    if blockage >= 1.0 or barrels <= 0.0 or width <= 0.0:
         Q = barrel_velocity = outlet_culvert_depth = 0.0
         flow_area = 0.00001
         case = '100 blocked culvert'

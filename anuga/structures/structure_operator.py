@@ -828,35 +828,38 @@ class Structure_operator(anuga.Operator):
 
 
 
+    # The values in use now: a set_culvert_* call may have changed the ones the
+    # structure was built with.
+
     def get_culvert_width(self) -> float | None:
 
-        return self.width
+        return getattr(self, 'culvert_width', self.width)
 
 
     def get_culvert_diameter(self) -> float | None:
 
-            return self.diameter
+        return getattr(self, 'culvert_diameter', self.diameter)
 
 
     def get_culvert_height(self) -> float | None:
 
-        return self.height
+        return getattr(self, 'culvert_height', self.height)
 
     def get_culvert_z1(self) -> float | None:
 
-        return self.z1
+        return getattr(self, 'culvert_z1', self.z1)
 
     def get_culvert_z2(self) -> float | None:
 
-        return self.z2
+        return getattr(self, 'culvert_z2', self.z2)
 
     def get_culvert_blockage(self) -> float | None:
 
-        return self.blockage
+        return getattr(self, 'culvert_blockage', self.blockage)
 
     def get_culvert_barrels(self) -> float | None:
 
-        return self.barrels
+        return getattr(self, 'culvert_barrels', self.barrels)
 
     def get_culvert_apron(self) -> float | None:
 
