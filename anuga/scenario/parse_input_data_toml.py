@@ -16,6 +16,7 @@ import os
 import warnings
 import glob as glob_module
 
+from anuga.config import flow_algorithm as default_flow_algorithm
 from anuga.utilities import spatialInputUtil as su
 
 # Must track Domain.set_flow_algorithm's accepted list.
@@ -356,7 +357,7 @@ class ProjectDataTOML:
 
         raw_alg = _v.require(p, 'flow_algorithm', 'project')
         _v.one_of(raw_alg, _VALID_FLOW_ALGORITHMS, 'flow_algorithm', 'project')
-        self.flow_algorithm = str(raw_alg) if raw_alg is not None else 'DE0'
+        self.flow_algorithm = str(raw_alg) if raw_alg is not None else default_flow_algorithm
 
         self.output_tif_cellsize = _num(p.get('output_tif_cellsize', 50.0))
         _v.positive(self.output_tif_cellsize, 'output_tif_cellsize', 'project')

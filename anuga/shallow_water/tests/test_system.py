@@ -46,6 +46,7 @@ class Test_system(unittest.TestCase):
         mesh.generate_mesh(verbose=False)
 
         domain = pmesh_to_domain_instance(mesh, anuga.Domain)
+        domain.set_flow_algorithm('DE0')  # the stored values are DE0's
         domain.set_name(boundary_name)
         domain.set_datadir(dir)
         domain.set_starttime(boundary_starttime)
@@ -148,6 +149,7 @@ class Test_system(unittest.TestCase):
         mesh.generate_mesh(verbose=False)
 
         domain = pmesh_to_domain_instance(mesh, anuga.Domain)
+        domain.set_flow_algorithm('DE0')  # the stored values are DE0's
         domain.set_low_froude(0)
         domain.set_name(senario_name)
         domain.set_datadir(dir)

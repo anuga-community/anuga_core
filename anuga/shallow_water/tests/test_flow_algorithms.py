@@ -1,5 +1,6 @@
 """Tests for shallow_water_domain flow algorithm setters."""
 import unittest
+import unittest.mock
 import anuga
 import numpy as num
 
@@ -9,6 +10,30 @@ def _make_domain():
     domain.set_quantity('elevation', 0.0)
     domain.set_quantity('stage', 0.5)
     return domain
+
+
+class Test_default_flow_algorithm(unittest.TestCase):
+
+    def test_default_is_DE0(self):
+        domain = _make_domain()
+        self.assertEqual(domain.get_flow_algorithm(), 'DE0')
+        self.assertEqual(domain.get_timestepping_method(), 'euler')
+
+    def test_DE_ader2_cfl(self):
+        """0.95: still water in a narrow channel goes unstable just above 1."""
+        domain = _make_domain()
+        domain.set_flow_algorithm('DE_ader2')
+        self.assertAlmostEqual(domain.get_cfl(), 0.95)
+
+    def test_no_argument_restores_the_default(self):
+        domain = _make_domain()
+        domain.set_flow_algorithm('DE1')
+        domain.set_flow_algorithm()
+        self.assertEqual(domain.get_flow_algorithm(), 'DE0')
+
+    def test_config_sets_the_default(self):
+        with unittest.mock.patch('anuga.config.flow_algorithm', 'DE1'):
+            self.assertEqual(_make_domain().get_flow_algorithm(), 'DE1')
 
 
 class Test_set_flow_algorithm(unittest.TestCase):

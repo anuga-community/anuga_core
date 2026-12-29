@@ -892,6 +892,7 @@ class Test_Shallow_Water(unittest.TestCase):
         #-----------------------------------------------------------------
         points, vertices, boundary = rectangular_cross(10, 10) # Basic mesh
         domain = Domain(points, vertices, boundary) # Create domain
+        domain.set_flow_algorithm('DE0')  # the stored values are DE0's
         domain.set_low_froude(0)
         domain.set_default_order(2)
         domain.set_quantities_to_be_stored(None)

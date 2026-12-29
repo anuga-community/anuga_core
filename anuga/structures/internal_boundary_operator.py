@@ -70,7 +70,9 @@ def solve_discharge(discharge_function, E0, E1, depth0, depth1,
     # tailwater, so look first on the near side of where the levels cross.
     Q = Q0
     if Q0 != felt_Q:
-        near, r_near = felt_Q, felt_Q - Q0
+        # From residual(), not felt_Q - Q0: it takes nearly equal levels as equal,
+        # and brentq needs the signs it will find itself.
+        near, r_near = felt_Q, residual(felt_Q)
         crossing = felt_Q + (E0 - E1)/(k[0] + k[1])
         ends = [Q0]
         if (crossing - felt_Q)*(Q0 - crossing) > 0.0:
