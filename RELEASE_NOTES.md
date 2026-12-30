@@ -17,6 +17,16 @@
   grow in narrow channels (#548). Runs take about 5% more steps. For the earlier
   value, call `domain.set_cfl(1.0)` after `set_flow_algorithm`.
 
+* `File_boundary` and `Field_boundary` read the file at the right time (#619).
+  They looked too far ahead in it whenever the model's start time was not zero
+  when the boundary was made. Making the boundary also sets that start time if
+  the file starts later than the model, as `.sts` files from `urs2sts` usually
+  do. The start of the record was then skipped, which for a tsunami can be the
+  first and largest waves. Models that start at zero with a file that starts at
+  zero are not affected. A script that worked round this by setting the start
+  time back to zero after making the boundary should no longer do so: it now
+  stops with an error.
+
 ## Changes
 
 * `flow_algorithm` in `anuga/config.py` now sets the default flow algorithm, still

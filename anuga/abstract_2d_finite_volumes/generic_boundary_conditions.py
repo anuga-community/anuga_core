@@ -524,6 +524,18 @@ class Time_space_boundary(Boundary):
 
         return res
 
+def _time_in_file(domain, file_origin):
+    """The domain's present time, on the clock of a boundary's file_function.
+
+    That clock reads zero at file_origin: the domain's start when the boundary
+    was made, which file_function moves to the start of a later file. The start
+    may have been set again since. Taking the starts from each other first
+    leaves no round-off when it has not, so a run can reach the last time in
+    the file.
+    """
+    return domain.get_relative_time() + (domain.get_starttime() - file_origin)
+
+
 class File_boundary(Boundary):
     """The File_boundary reads values for the conserved
     quantities from an sww NetCDF file, and returns interpolated values
@@ -548,6 +560,9 @@ class File_boundary(Boundary):
     an instance of class descending from class Boundary.
     This will be used in case model time exceeds that available in the
     underlying data.
+
+    The file is read at the model's absolute time, domain.get_time(). If the
+    domain starts earlier than the file, its start is moved to that of the file.
 
     """
 
@@ -612,6 +627,7 @@ class File_boundary(Boundary):
                                use_cache=use_cache,
                                verbose=verbose,
                                boundary_polygon=boundary_polygon)
+        self.file_origin = domain.get_starttime()
 
         # Check and store default_boundary
         msg = 'Keyword argument default_boundary must be either None '
@@ -662,7 +678,7 @@ class File_boundary(Boundary):
         at midpoint of segment defined by vol_id and edge_id.
         """
 
-        t = self.domain.get_time()
+        t = _time_in_file(self.domain, self.file_origin)
 
         if vol_id is not None and edge_id is not None:
             i = self.boundary_indices[ vol_id, edge_id ]
@@ -807,6 +823,7 @@ class AWI_boundary(Boundary):
                                time_thinning=time_thinning,
                                use_cache=use_cache,
                                verbose=verbose)
+        self.file_origin = domain.get_starttime()
         self.domain = domain
 
         # Test
@@ -848,7 +865,7 @@ class AWI_boundary(Boundary):
         """
 
         q = self.domain.get_conserved_quantities(vol_id, edge=edge_id)
-        t = self.domain.get_time()
+        t = _time_in_file(self.domain, self.file_origin)
 
         if vol_id is not None and edge_id is not None:
             i = self.boundary_indices[vol_id, edge_id]
