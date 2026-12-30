@@ -100,6 +100,39 @@ def test_quantity_function_gets_relative_coordinates():
             x + 1000., domain.get_centroid_coordinates(absolute=True)[:, 0])
 
 
+@pytest.mark.parametrize('mode', [LOW_FROUDE_OFF, LOW_FROUDE_2])
+def test_still_water_keeps_the_full_diffusion(mode):
+    # Froude number 1e-6: the same flux as without the flag, nearly
+    ql, qr = [1.0, 0.0, 3.0e-6], [1.0, 0.0, 0.0]
+    without, _, _ = _flux([1.0, 0.0], ql, qr, mode)
+    with_flag, _, _ = _flux([1.0, 0.0], ql, qr, mode | TU)
+    assert abs(without[2]) > 1.0e-6
+    assert with_flag[2] == pytest.approx(without[2], rel=2.0e-3)
+    # From a Froude number of 0.001 up there is only the upwind flux
+    ql = [1.0, 0.0, 0.01]
+    assert _flux([1.0, 0.0], ql, qr, mode | TU)[0][2] == 0.0
+
+
+@pytest.mark.parametrize('compute_mode', ['legacy', 'unified'])
+@pytest.mark.parametrize('mode', [LOW_FROUDE_OFF, LOW_FROUDE_2])
+def test_round_off_does_not_grow_in_a_still_pond(mode, compute_mode):
+    """With DE0 a disturbance of 1e-8 m used to grow to 0.1 m in 15 minutes (#548)."""
+    domain = anuga.rectangular_cross_domain(20, 10, 600.0, 300.0)
+    domain.set_flow_algorithm('DE0')
+    domain.set_low_froude(mode | TU)
+    domain.set_compute_mode(compute_mode)
+    domain.set_store(False)
+    noise = num.random.default_rng(0).uniform(-1.0e-8, 1.0e-8, domain.number_of_elements)
+    domain.set_quantity('elevation', 0.0)
+    domain.set_quantity('friction', 0.03)
+    domain.set_quantity('stage', 2.5 + noise, location='centroids')
+    br = anuga.Reflective_boundary(domain)
+    domain.set_boundary({tag: br for tag in domain.get_boundary_tags()})
+    for _ in domain.evolve(yieldstep=900.0, finaltime=900.0):
+        pass
+    assert num.ptp(domain.quantities['stage'].centroid_values) < 2.0e-8
+
+
 def _shear_layer(tangential_upwind, compute_mode):
     """Frictionless flat-bed shear layer: u = 1 m/s for y > 10, still water
     below. The exact solution keeps the step; return the velocity difference

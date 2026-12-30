@@ -27,6 +27,11 @@
   time back to zero after making the boundary should no longer do so: it now
   stops with an error.
 
+* Tangential momentum upwinding keeps the default diffusion in still water, at
+  Froude numbers below 0.001 (#548, suggested by Rudy Van Drie). Without it
+  round-off could grow into waves, at once with `DE0`. Only runs that call
+  `set_tangential_upwind`, or set its flag in `set_low_froude`, are affected.
+
 ## Changes
 
 * `flow_algorithm` in `anuga/config.py` now sets the default flow algorithm, still
