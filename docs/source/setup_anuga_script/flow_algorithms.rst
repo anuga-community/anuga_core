@@ -383,14 +383,18 @@ mode:
     # equivalently
     domain.set_low_froude(anuga.LOW_FROUDE_1 | anuga.LOW_FROUDE_TANGENTIAL_UPWIND)
 
-It is off by default.
+It is off by default.  In still water, at Froude numbers below 0.001, the flux
+blends back to the default diffusion, which stops round-off from growing into
+waves.
 
 For rivers and channels controlled by bed friction, tangential upwinding with
 ``low_froude`` 1 can remove much of this extra resistance.  Compare the results
 with a run on the default settings, and check the roughness again: values
 calibrated on the default settings may have been making up for the numerical
 drag, and may be too low.  The advice above on where not to use ``low_froude``
-still applies.
+still applies: with DE_ader2 use ``low_froude`` 2, not 1.  Even with 2, waves can
+persist in a deep, slow pool after a large disturbance, so check a long flood
+against a run with DE1.
 
 
 .. seealso::

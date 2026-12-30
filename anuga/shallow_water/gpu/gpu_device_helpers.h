@@ -233,8 +233,14 @@ static inline void gpu_compute_velocity_terms(
     }
 }
 
-// Froude number below which low_froude 2 blends back to the full dissipation
+// Froude number below which low_froude 2 and the tangential upwinding blend
+// back to the full dissipation
 #define LOW_FROUDE_REST_FR 1.0e-3
+
+// Weight of that blend: 1 in still water, 0 from LOW_FROUDE_REST_FR up
+static inline double gpu_still_water_weight(double fr) {
+    return fmax(0.0, 1.0 - fr / LOW_FROUDE_REST_FR);
+}
 
 // Compute local Froude number for low-Froude corrections
 static inline double gpu_compute_local_froude(
@@ -256,7 +262,7 @@ static inline double gpu_compute_local_froude(
         double scale = sqrt(fmin(1.0, 0.01 + fmax(fr - 0.01, 0.0)));
         // Blend to the full dissipation in still water: a scale of 0.1 is too
         // little for DE_ader2, and round-off grows over a rough bed (#548).
-        double rest = fmax(0.0, 1.0 - fr / LOW_FROUDE_REST_FR);
+        double rest = gpu_still_water_weight(fr);
         return scale + rest * (1.0 - scale);
     } else {
         return 1.0;
@@ -363,9 +369,16 @@ static inline void gpu_flux_function_central(
         // with the contact wave, so carry it with the mass flux from the
         // upwind side (as in HLLC) instead of diffusing it at the
         // gravity-wave speed. With no flow through the edge there is no
-        // tangential momentum exchange.
+        // tangential momentum exchange. In still water keep the diffusion: it is
+        // what stops round-off growing into waves (issue #548).
         if (low_froude & 4) {
-            edgeflux[2] = edgeflux[0] * ((edgeflux[0] > 0.0) ? v_left : v_right);
+            double upwind = edgeflux[0] * ((edgeflux[0] > 0.0) ? v_left : v_right);
+            double fr = sqrt((u_left * u_left + u_right * u_right +
+                              v_left * v_left + v_right * v_right) /
+                             (soundspeed_left * soundspeed_left +
+                              soundspeed_right * soundspeed_right + 1.0e-10));
+            double rest = gpu_still_water_weight(fr);
+            edgeflux[2] = rest * edgeflux[2] + (1.0 - rest) * upwind;
         }
 
         *pressure_flux = 0.5 * g * (s_max * h_left * h_left - s_min * h_right * h_right) * inverse_denominator;

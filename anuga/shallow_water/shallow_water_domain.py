@@ -5218,7 +5218,8 @@ A sediment fraction is a tracer -- so it is transported by the machinery of
         error is first order in the cell size. With the flag set, the
         tangential momentum flux is the mass flux times the upwind tangential
         velocity (as in HLLC). The normal momentum keeps the low_froude
-        scaling, so the flag combines with any low_froude mode.
+        scaling, so the flag combines with any low_froude mode. In still water
+        (Froude number below 0.001) the full diffusion is kept.
 
         Default off. Sets or clears the LOW_FROUDE_TANGENTIAL_UPWIND bit of
         low_froude; call it after set_low_froude.
