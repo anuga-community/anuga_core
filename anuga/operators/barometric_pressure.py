@@ -53,6 +53,7 @@ class Barometric_pressure_operator(Operator):
 
         F = anuga.file_function('pressure.sww', domain,
                                 quantities=['barometric_pressure'],
+                                use_relative_time=False,
                                 interpolation_points=domain.get_nodes())
         P = Barometric_pressure_operator(domain, F, use_coordinates=False)
     """

@@ -1315,9 +1315,10 @@ class Field_boundary(Boundary):
         read to the end.
     boundary_polygon : list or None, optional
         Clip the SWW points to this polygon.  ``None`` means use all points.
-    default_boundary : float or None, optional
-        Stage returned when model time exceeds the file's time range.
-        ``None`` raises an exception on out-of-range.
+    default_boundary : Boundary or None, optional
+        Boundary to use when model time exceeds the file's time range.
+        *mean_stage* is added to its stage as well, so give a stage relative
+        to *mean_stage*. ``None`` raises an exception on out-of-range.
     use_cache : bool, optional
         Cache the interpolated field function.  Default ``False``.
     verbose : bool, optional
@@ -1359,8 +1360,9 @@ class Field_boundary(Boundary):
             Maximum time to read from file.
         boundary_polygon : list or None, optional
             Polygon used to clip SWW points.
-        default_boundary : float or None, optional
-            Fallback stage when model time is out of range.
+        default_boundary : Boundary or None, optional
+            Boundary to use when model time is after the end of the file.
+            *mean_stage* is added to its stage as well.
         use_cache : bool, optional
             Enable caching.  Default ``False``.
         verbose : bool, optional

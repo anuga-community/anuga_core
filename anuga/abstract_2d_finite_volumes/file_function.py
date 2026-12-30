@@ -67,7 +67,11 @@ def file_function(filename,
     interpolation_points - list of absolute UTM coordinates for points (N x 2)
     or geospatial object or points file name at which values are sought
 
-    use_relative_time -
+    use_relative_time - what the t in f(t) means.
+       True (the default): seconds since the file starts or, if domain is
+       given and starts later than the file, since the domain starts.
+       False: absolute time, the same as domain.get_time(). Use this for a
+       function that an operator or a boundary calls with the model's time.
 
     time_thinning -
 
@@ -297,7 +301,8 @@ def get_netcdf_file_function(filename,
 
     if time_limit is not None:
         # Adjust given time limit to given start time
-        time_limit = time_limit - starttime
+        if use_relative_time:
+            time_limit = time_limit - starttime
 
 
         # Find limit point
@@ -390,7 +395,7 @@ def get_netcdf_file_function(filename,
     else:
         gauge_neighbour_id=None
 
-    if domain_starttime is not None:
+    if use_relative_time and domain_starttime is not None:
         # If domain_startime is *later* than starttime,
         # move time back - relative to domain's time
         if domain_starttime > starttime:

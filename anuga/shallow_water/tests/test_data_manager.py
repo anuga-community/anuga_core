@@ -795,8 +795,11 @@ class Test_Data_Manager(Test_Mux):
         domain_time = Domain(meshname)
         domain_time.set_quantity('stage', tide)
         Br = Reflective_boundary(domain_time)
+        # The file's first value, sin(0), is at its start time and not at time 0
+        start = domain_fbound.get_starttime()
+        assert start > 0.0
         Bw = Time_boundary(domain=domain_time,
-                         function=lambda t: [num.sin(t)+tide,3.*(20.+num.sin(t)+tide),2.*(20.+num.sin(t)+tide)])
+                         function=lambda t: [num.sin(t-start)+tide,3.*(20.+num.sin(t-start)+tide),2.*(20.+num.sin(t-start)+tide)])
         domain_time.set_boundary({'ocean': Bw,'otherocean': Br})
 
         temp_time=num.zeros(int(finaltime/yieldstep)+1,float)

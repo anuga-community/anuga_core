@@ -57,6 +57,7 @@ class Wind_stress_operator(Operator):
 
         F = anuga.file_function('wind.sww', domain,
                                 quantities=['wind_speed', 'wind_angle'],
+                                use_relative_time=False,
                                 interpolation_points=domain.get_centroid_coordinates())
         W = Wind_stress_operator(domain, F, use_coordinates=False)
 

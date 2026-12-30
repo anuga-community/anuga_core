@@ -6,6 +6,7 @@ python_sources = [
 'test_ader2_predictor_dt.py',
 'test_boundaries.py',
 'test_boundaries_sw.py',
+'test_file_boundary_starttime.py',
 'test_extrapolation_sw.py',
 'test_flow_algorithms.py',
 'test_restart.py',
