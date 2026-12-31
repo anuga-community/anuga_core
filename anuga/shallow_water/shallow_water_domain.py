@@ -5193,7 +5193,8 @@ A sediment fraction is a tracer -- so it is transported by the machinery of
 
         With DE_ader2 do not use 1: it lets round-off grow into waves in still
         water, where 2 keeps the full damping (Froude number below 0.001). Do
-        not combine 1 or 2 with tangential upwinding there either.
+        not combine 1 or 2 with the HLLC-type flux there either (see
+        set_tangential_upwind).
 
         The value may also carry the flag LOW_FROUDE_TANGENTIAL_UPWIND
         (e.g. ``LOW_FROUDE_1 | LOW_FROUDE_TANGENTIAL_UPWIND``); see
@@ -5209,7 +5210,7 @@ A sediment fraction is a tracer -- so it is transported by the machinery of
         self._refresh_solver_parameters()
 
     def set_tangential_upwind(self, flag: bool = True) -> None:
-        """Upwind the edge-tangential momentum with the mass flux.
+        """Use the HLLC-type flux: upwind the edge-tangential momentum.
 
         The central-upwind flux diffuses the momentum component along an edge
         at the gravity-wave speed sqrt(g h), although in the Riemann problem

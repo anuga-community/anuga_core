@@ -296,15 +296,15 @@ The ``low_froude`` setting reduces the momentum diffusion term by a factor
 Only the **momentum** diffusion terms are scaled; the **mass** flux is never
 modified, so conservation is preserved exactly.
 
-Call ``set_flow_algorithm`` first.  It resets ``low_froude`` and tangential
-upwinding to their defaults, and warns if that discards a setting.
+Call ``set_flow_algorithm`` first.  It resets ``low_froude`` and the HLLC-type
+flux to their defaults, and warns if that discards a setting.
 
 **When to use it**
 
 Use **0** (the default) unless numerical diffusion is clearly spoiling a slow
 flow that is controlled by bed friction, for example when the modelled water
-levels along a flat tidal river are too high.  In that case try tangential
-upwinding first (see below), with ``low_froude`` 0: it does more for the levels
+levels along a flat tidal river are too high.  In that case try the
+HLLC-type flux first (see below), with ``low_froude`` 0: it does more for the levels
 and leaves this diffusion in place.  1 or 2 can also bring the levels much closer
 to the observed ones, where friction damps the waves that the reduced diffusion
 leaves behind.
@@ -343,7 +343,8 @@ Bed friction damps these waves only in shallow water.  The next table sends a
 regular wave down a flat channel 100 km long (the ``deep_wave`` validation test
 at a depth of 100 m, and the same wave scaled to 5 m).  It gives the largest
 water level divided by the height of the incoming wave, which should be 1.  The
-settings 4, 5 and 6 are 0, 1 and 2 with tangential upwinding, described below:
+last three columns are ``low_froude`` 0, 1 and 2 with the HLLC-type flux described
+below; the number in brackets is the value of ``low_froude`` that selects it:
 
 .. list-table::
    :header-rows: 1
@@ -355,9 +356,9 @@ settings 4, 5 and 6 are 0, 1 and 2 with tangential upwinding, described below:
      - 0
      - 1
      - 2
-     - 4
-     - 5
-     - 6
+     - HLLC-type, 0 (4)
+     - HLLC-type, 1 (5)
+     - HLLC-type, 2 (6)
    * - 100 m
      - 0.03
      - DE1
@@ -454,10 +455,13 @@ For example:
     domain.set_low_froude(2)
 
 
-Tangential momentum upwinding
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+HLLC-type flux
+~~~~~~~~~~~~~~
 
-The central-upwind flux also applies the gravity-wave diffusion to the
+This option is also called tangential upwinding, and is switched on with
+``set_tangential_upwind``.
+
+The default central-upwind flux has the form of the HLL flux.  It also applies the gravity-wave diffusion to the
 momentum component *along* each edge. In the exact Riemann problem that
 component only moves with the contact wave, at the normal velocity, so a
 velocity shear (a channel next to slower banks or floodplain) loses momentum
@@ -467,7 +471,7 @@ resistive. For example, in steady uniform flow through a straight 10 m wide
 trapezoidal channel meshed with 1 m² triangles, the channel carries only
 83 % of its exact Manning conveyance, and the water is 9 cm too deep.
 
-``set_tangential_upwind`` replaces that term with the HLLC treatment: the
+The HLLC-type flux restores the contact wave, as the HLLC solver does: the
 tangential momentum flux is the mass flux times the upwind tangential
 velocity, so no momentum crosses an edge that no water crosses. The mass and
 normal-momentum fluxes are unchanged, and it combines with any ``low_froude``
@@ -475,7 +479,7 @@ mode:
 
 .. code-block:: python
 
-    domain.set_tangential_upwind()      # low_froude 0 with upwinding (4)
+    domain.set_tangential_upwind()      # HLLC-type flux, low_froude 0 (4)
 
     # with another mode, call it after set_low_froude
     domain.set_low_froude(2)
@@ -483,8 +487,8 @@ mode:
     # equivalently (6)
     domain.set_low_froude(anuga.LOW_FROUDE_2 | anuga.LOW_FROUDE_TANGENTIAL_UPWIND)
 
-It is off by default.  In still water, at Froude numbers below 0.001, the flux
-blends back to the default diffusion, which stops round-off from growing into
+It is off by default.  Unlike standard HLLC, in still water, at Froude numbers
+below 0.001, the flux blends back to the default diffusion, which stops round-off from growing into
 waves.
 
 For rivers and channels controlled by bed friction it can remove much of this
@@ -501,10 +505,10 @@ fall in water level along 33 km of channel was:
    * - Default
      - 1.08 m
      - 1.08 m
-   * - Tangential upwinding alone (4)
+   * - HLLC-type flux alone (4)
      - 0.18 m
      - 0.18 m
-   * - Tangential upwinding with ``low_froude`` 2 (6)
+   * - HLLC-type flux with ``low_froude`` 2 (6)
      - not run
      - 0.16 m
    * - Loss to bed friction, from the modelled speed and depth
@@ -513,19 +517,19 @@ fall in water level along 33 km of channel was:
 
 Try the settings in this order, and stop when the levels are right:
 
-1. Tangential upwinding alone, with ``low_froude`` 0.  This leaves the diffusion
+1. The HLLC-type flux alone, with ``low_froude`` 0.  This leaves the diffusion
    that damps short waves in place, and stayed close to the default in the wave
    test above.
 
 2. With DE1, add ``low_froude`` 2, and only then 1.  The advice above on where not
    to use them still applies.
 
-With DE_ader2, do not combine tangential upwinding with ``low_froude`` 1 or 2 as
+With DE_ader2, do not combine the HLLC-type flux with ``low_froude`` 1 or 2 as
 a general setting.  It worked at Wax Lake, but it wrecked the bed in the moving
 sand hump test, and waves can grow, or persist in a deep, slow pool after a large
 disturbance.
 
-Some cautions with tangential upwinding alone:
+Some cautions with the HLLC-type flux alone:
 
 * In a short channel with a fixed water level at both ends, waves kept running
   back and forth with DE1.  With a steady inflow at one end the flow settled.
