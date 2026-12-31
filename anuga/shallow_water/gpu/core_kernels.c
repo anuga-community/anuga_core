@@ -458,7 +458,13 @@ void core_extrapolate_edge_pass_on(struct domain *D, double predictor_dt,
             hfactor = fmin(1.2 * fmax(hmin - minimum_allowed_height, 0.0) /
                            (fmax(hmin, 0.0) + minimum_allowed_height), hfactor);
 
-            double inv_area2 = 1.0 / area2;
+            // The three centroids can lie on a line, e.g. the middle one of three
+            // cells along a straight wall that share one interior vertex. They
+            // then fix no gradient: use none, so every edge takes the centroid
+            // value (0 here makes each gradient below zero). The limit is
+            // relative, well above round-off and far below any ordinary mesh.
+            double len2 = dx1 * dx1 + dy1 * dy1 + dx2 * dx2 + dy2 * dy2;
+            double inv_area2 = (fabs(area2) > 1.0e-6 * len2) ? 1.0 / area2 : 0.0;
             double edge_vals[3];
 
             // Edges whose boundary condition prescribes the value: bound them by
