@@ -517,6 +517,29 @@ class triangTestCase(unittest.TestCase):
                                      correct.flat),
                         'Failed')
 
+    def test_verbose_prints_counts_not_the_mesh(self):
+        """verbose=True dumped every point and triangle: 85 MB for a big mesh."""
+        import contextlib
+        import io
+
+        points = [(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)]
+        segments = [(0, 1), (1, 2), (2, 3), (3, 0)]
+        out = io.StringIO()
+        # Q keeps Triangle's own statistics out of it
+        with contextlib.redirect_stdout(out):
+            data = generate_mesh(points, segments, [], [], [], [],
+                                 'Qzpq28a0.5', points, True)
+
+        ntri = len(data['generatedtrianglelist'])
+        self.assertGreater(ntri, 200)
+        text = out.getvalue()
+        self.assertLess(len(text.splitlines()), 20)
+        lines = [' '.join(line.split()) for line in text.splitlines()]
+        self.assertIn('vertices: 4', lines)
+        self.assertIn('segments: 4', lines)
+        self.assertIn('vertices: %d' % len(data['generatedpointlist']), lines)
+        self.assertIn('triangles: %d' % ntri, lines)
+
 
 if __name__ == "__main__":
     suite = unittest.TestLoader().loadTestsFromTestCase(triangTestCase)
