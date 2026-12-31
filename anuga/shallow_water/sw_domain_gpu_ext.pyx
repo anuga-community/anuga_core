@@ -295,6 +295,8 @@ cdef extern from "gpu_domain.h" nogil:
     void gpu_sync_tracer_boundary_to_device(gpu_domain *GD)
     void gpu_sync_friction_to_device(gpu_domain *GD)
     void gpu_sync_bed_to_device(gpu_domain *GD)
+    void gpu_sync_cells_from_device(gpu_domain *GD, int m, int *ids, double *buf)
+    void gpu_sync_cells_to_device(gpu_domain *GD, int m, int *ids, double *buf)
     void gpu_sync_edge_values_from_device(gpu_domain *GD)
     int gpu_boundary_edge_sync_init(gpu_domain *GD, int num_boundary_cells, int *boundary_cell_ids)
     void gpu_boundary_edge_sync_finalize(gpu_domain *GD)
@@ -1652,6 +1654,24 @@ def sync_friction_to_device(GPUDomain gpu_dom):
     or the Manning kernel keeps the old values. One array.
     """
     gpu_sync_friction_to_device(&gpu_dom.GD)
+
+
+def sync_cells_from_device(GPUDomain gpu_dom,
+                           np.ndarray[int, ndim=1, mode="c"] ids,
+                           np.ndarray[double, ndim=1, mode="c"] buf):
+    """Pull stage, momenta and height of the listed cells only."""
+    assert buf.shape[0] >= 4*ids.shape[0]
+    if ids.shape[0] > 0:
+        gpu_sync_cells_from_device(&gpu_dom.GD, ids.shape[0], &ids[0], &buf[0])
+
+
+def sync_cells_to_device(GPUDomain gpu_dom,
+                         np.ndarray[int, ndim=1, mode="c"] ids,
+                         np.ndarray[double, ndim=1, mode="c"] buf):
+    """Push stage, momenta and height of the listed cells only."""
+    assert buf.shape[0] >= 4*ids.shape[0]
+    if ids.shape[0] > 0:
+        gpu_sync_cells_to_device(&gpu_dom.GD, ids.shape[0], &ids[0], &buf[0])
 
 
 def sync_bed_to_device(GPUDomain gpu_dom):

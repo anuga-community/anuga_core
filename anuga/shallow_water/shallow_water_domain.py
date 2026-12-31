@@ -1024,6 +1024,9 @@ class Domain(Generic_Domain):
         state['gpu_culvert_manager'] = None
         state.pop('_gpu_rate_batcher', None)
         state.pop('_cached_has_cpu_only_ops', None)
+        state.pop('_gpu_local_operators', None)
+        state.pop('_gpu_local_cells', None)
+        state.pop('_gpu_bed_sent_to', None)
         return state
 
     def __setstate__(self, state):
@@ -8538,6 +8541,8 @@ A sediment fraction is a tracer -- so it is transported by the machinery of
             tracer_flux_integral_operator)
         from anuga.structures.inlet_operator import Inlet_operator
         from anuga.structures.gpu_culvert_manager import GPUCulvertManager
+        from anuga.structures.internal_boundary_operator import (
+            Internal_boundary_operator)
         from anuga.operators.collect_max_quantities_operator import Collect_max_quantities_operator
         from anuga.operators.sediment_operator import Sediment_transport_operator
         from anuga.operators.kinematic_viscosity_operator import (
@@ -8551,6 +8556,12 @@ A sediment fraction is a tracer -- so it is transported by the machinery of
 
         result = False
         cpu_only_ops = []
+        # Host operators that only touch their own cells: just those cells are
+        # copied for them, not the whole domain.
+        local_ops = []
+        local_sync = (not self.parallel
+                      and self.number_of_tracers == 0
+                      and os.environ.get('ANUGA_GPU_LOCAL_SYNC', '1') != '0')
         for op in self.fractional_step_operators:
             op_name = op.__class__.__name__
             if isinstance(op, Rate_operator):
@@ -8597,6 +8608,11 @@ A sediment fraction is a tracer -- so it is transported by the machinery of
                 # Handled by GPUCulvertManager (local + cross-boundary via MPI in C)
                 if manager.supports(op):
                     continue
+            elif local_sync and type(op) is Internal_boundary_operator:
+                # Its discharge function is Python, but it reads and writes
+                # only the cells of its two inlets and enquiry points.
+                local_ops.append(op)
+                continue
             # All other operators need CPU sync
             cpu_only_ops.append(op_name)
             result = True
@@ -8606,6 +8622,20 @@ A sediment fraction is a tracer -- so it is transported by the machinery of
         # order, so one rank on each path would wait for ever.
         local_result = result
         result = self._any_rank(result)
+
+        # With any operator that needs the whole domain, nothing is gained by
+        # copying cells for the others.
+        self._gpu_local_operators = set() if result else set(local_ops)
+        self._gpu_bed_sent_to = None
+        self._gpu_local_cells = None
+        if self._gpu_local_operators:
+            cells = []
+            for op in local_ops:
+                for inlet in op.inlets:
+                    cells.append(num.asarray(inlet.triangle_indices).ravel())
+                    cells.append(num.atleast_1d(inlet.enquiry_index))
+            ids = num.unique(num.concatenate(cells)).astype(num.int32)
+            self._gpu_local_cells = (ids, num.zeros(4*len(ids)))
 
         # The culvert batch works on the device copy only. When the host copy is
         # the live one, the push back to the device would overwrite what the
@@ -8725,8 +8755,28 @@ A sediment fraction is a tracer -- so it is transported by the machinery of
         if plan is None:
             plan = [('op', o) for o in self.fractional_step_operators]
 
+        local_ops = ((gpu_mode and not needs_cpu_sync
+                      and getattr(self, '_gpu_local_operators', None)) or set())
+        cells_on_host = False
+
         try:
             for kind, operator in plan:
+                # One copy in and out for each run of consecutive local
+                # operators, so they see each other's changes in order and the
+                # device operators around them see them too.
+                local = kind == 'op' and operator in local_ops
+                if local and not cells_on_host:
+                    self.gpu_interface.sync_cells_from_device(*self._gpu_local_cells)
+                    cells_on_host = True
+                    # The host's bed can differ from the device's at the start
+                    # of a run. The full copy sends it every step, so send it
+                    # once; these operators never change it.
+                    if self._gpu_bed_sent_to is not self.gpu_interface:
+                        self.gpu_interface.sync_bed_to_device()
+                        self._gpu_bed_sent_to = self.gpu_interface
+                elif cells_on_host and not local:
+                    self.gpu_interface.sync_cells_to_device(*self._gpu_local_cells)
+                    cells_on_host = False
                 if kind == 'batch':
                     self._gpu_rate_batcher.apply_batch(operator)
                     continue
@@ -8738,6 +8788,8 @@ A sediment fraction is a tracer -- so it is transported by the machinery of
                         culverts_done = True
                     continue
                 operator()
+            if cells_on_host:
+                self.gpu_interface.sync_cells_to_device(*self._gpu_local_cells)
         finally:
             self._gpu_host_writes_suppressed = False
 

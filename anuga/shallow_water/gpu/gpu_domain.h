@@ -650,6 +650,8 @@ void gpu_sync_tracer_boundary_to_device(struct gpu_domain *GD);
 void gpu_sync_friction_to_device(struct gpu_domain *GD);
 // Sync bed elevation (centroid + edge) TO GPU (after a host-side bed change)
 void gpu_sync_bed_to_device(struct gpu_domain *GD);
+void gpu_sync_cells_from_device(struct gpu_domain *GD, int m, int *ids, double *buf);
+void gpu_sync_cells_to_device(struct gpu_domain *GD, int m, int *ids, double *buf);
 
 // Sync edge values FROM GPU (before CPU boundary evaluation)
 void gpu_sync_edge_values_from_device(struct gpu_domain *GD);
