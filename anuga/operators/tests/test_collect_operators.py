@@ -252,7 +252,7 @@ class Test_collect_max_quantities_sync_and_velocity_height(unittest.TestCase):
         op._gpu_initialized = True    # pretend a device copy existed
         op2 = pickle.loads(pickle.dumps(op))
         self.assertFalse(op2._gpu_initialized)
-        self.assertIsNone(op2._gpu_dom)
+        self.assertIsNone(op2._gpu_interface_ref)
         num.testing.assert_array_equal(op2.max_stage, op.max_stage)
 
 
