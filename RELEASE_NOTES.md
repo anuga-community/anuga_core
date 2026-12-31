@@ -37,6 +37,13 @@
 * `flow_algorithm` in `anuga/config.py` now sets the default flow algorithm, still
   `DE0`. Before, it was not read.
 
+* The advice on `low_froude` and `set_tangential_upwind` is stricter: for a river
+  whose levels are too high, try tangential upwinding alone first, and do not
+  combine it with `low_froude` 1 or 2 in `DE_ader2`.
+
+* The `deep_wave` validation test now checks the wave height and the cross-channel
+  flow. Before, it passed even when spurious waves reached 14 times the wave.
+
 ## Fixes
 
 * `Internal_boundary_operator` could stop with "f(a) and f(b) must have different

@@ -303,9 +303,11 @@ upwinding to their defaults, and warns if that discards a setting.
 
 Use **0** (the default) unless numerical diffusion is clearly spoiling a slow
 flow that is controlled by bed friction, for example when the modelled water
-levels along a flat tidal river are too high.  In that setting 1 or 2 can bring
-the levels much closer to the observed ones, and friction damps the waves that
-the reduced diffusion leaves behind.
+levels along a flat tidal river are too high.  In that case try tangential
+upwinding first (see below), with ``low_froude`` 0: it does more for the levels
+and leaves this diffusion in place.  1 or 2 can also bring the levels much closer
+to the observed ones, where friction damps the waves that the reduced diffusion
+leaves behind.
 
 Do not use 1 or 2 for tsunami, tides or other waves in deep water, or wherever
 friction is small.  The diffusion that they remove is also what damps spurious
@@ -337,12 +339,107 @@ short waves, and in the validation tests those waves then grow:
 With 2 the sand hump test still fails its checks that the bed volume is
 conserved and that the flat bed stays flat.
 
+Bed friction damps these waves only in shallow water.  The next table sends a
+regular wave down a flat channel 100 km long (the ``deep_wave`` validation test
+at a depth of 100 m, and the same wave scaled to 5 m).  It gives the largest
+water level divided by the height of the incoming wave, which should be 1.  The
+settings 4, 5 and 6 are 0, 1 and 2 with tangential upwinding, described below:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 14 14 16 9 9 9 9 9 9
+
+   * - Depth
+     - Manning's n
+     - Algorithm
+     - 0
+     - 1
+     - 2
+     - 4
+     - 5
+     - 6
+   * - 100 m
+     - 0.03
+     - DE1
+     - 1.05
+     - 2.34
+     - 1.87
+     - 1.17
+     - 2.36
+     - 1.88
+   * - 100 m
+     - 0.03
+     - ``DE_ader2``
+     - 1.03
+     - 13.3
+     - 1.70
+     - 1.01
+     - 14.0
+     - 2.34
+   * - 100 m
+     - 0.1
+     - DE1
+     - 0.99
+     - 1.94
+     - 1.62
+     - 1.07
+     - 1.95
+     - 1.63
+   * - 100 m
+     - 0.1
+     - ``DE_ader2``
+     - 1.00
+     - 13.4
+     - 1.59
+     - 1.00
+     - 13.1
+     - 8.44
+   * - 5 m
+     - 0.03
+     - DE1
+     - 0.99
+     - 1.36
+     - 1.27
+     - 1.00
+     - 1.36
+     - 1.28
+   * - 5 m
+     - 0.03
+     - ``DE_ader2``
+     - 1.00
+     - 3.13
+     - 1.35
+     - 1.00
+     - 9.69
+     - 2.24
+   * - 5 m
+     - 0.1
+     - DE1
+     - 0.99
+     - 1.01
+     - 1.00
+     - 0.99
+     - 1.00
+     - 1.00
+   * - 5 m
+     - 0.1
+     - ``DE_ader2``
+     - 1.00
+     - 1.57
+     - 1.02
+     - 1.00
+     - 3.38
+     - 1.08
+
+In deep water ordinary friction makes almost no difference.  The largest values
+come from growing waves, so they can differ between similar runs.
+
 If you do use 1 or 2:
 
 * Always compare the results with a ``low_froude`` 0 run of the same model.
 
-* With DE_ader2 use 2, not 1.  With 1 so little diffusion is left that waves of
-  several centimetres can grow in still water over a rough bed or in a narrow
+* Use DE1 if you can.  With DE_ader2 never use 1: so little diffusion is left that
+  waves of several centimetres can grow in still water over a rough bed or in a narrow
   slot, and a smaller CFL number does not cure this.
 
 * Avoid DE0 for still or slow water in channels only a few cells wide: waves of
@@ -378,23 +475,69 @@ mode:
 
 .. code-block:: python
 
-    domain.set_low_froude(1)
-    domain.set_tangential_upwind()      # after set_low_froude
-    # equivalently
-    domain.set_low_froude(anuga.LOW_FROUDE_1 | anuga.LOW_FROUDE_TANGENTIAL_UPWIND)
+    domain.set_tangential_upwind()      # low_froude 0 with upwinding (4)
+
+    # with another mode, call it after set_low_froude
+    domain.set_low_froude(2)
+    domain.set_tangential_upwind()
+    # equivalently (6)
+    domain.set_low_froude(anuga.LOW_FROUDE_2 | anuga.LOW_FROUDE_TANGENTIAL_UPWIND)
 
 It is off by default.  In still water, at Froude numbers below 0.001, the flux
 blends back to the default diffusion, which stops round-off from growing into
 waves.
 
-For rivers and channels controlled by bed friction, tangential upwinding with
-``low_froude`` 1 can remove much of this extra resistance.  Compare the results
-with a run on the default settings, and check the roughness again: values
-calibrated on the default settings may have been making up for the numerical
-drag, and may be too low.  The advice above on where not to use ``low_froude``
-still applies: with DE_ader2 use ``low_froude`` 2, not 1.  Even with 2, waves can
-persist in a deep, slow pool after a large disturbance, so check a long flood
-against a run with DE1.
+For rivers and channels controlled by bed friction it can remove much of this
+extra resistance.  On a model of the Wax Lake Delta with a steady river flow, the
+fall in water level along 33 km of channel was:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 50 20 20
+
+   * - Setting
+     - DE1
+     - ``DE_ader2``
+   * - Default
+     - 1.08 m
+     - 1.08 m
+   * - Tangential upwinding alone (4)
+     - 0.18 m
+     - 0.18 m
+   * - Tangential upwinding with ``low_froude`` 2 (6)
+     - not run
+     - 0.16 m
+   * - Loss to bed friction, from the modelled speed and depth
+     - 0.13-0.14 m
+     - 0.13-0.14 m
+
+Try the settings in this order, and stop when the levels are right:
+
+1. Tangential upwinding alone, with ``low_froude`` 0.  This leaves the diffusion
+   that damps short waves in place, and stayed close to the default in the wave
+   test above.
+
+2. With DE1, add ``low_froude`` 2, and only then 1.  The advice above on where not
+   to use them still applies.
+
+With DE_ader2, do not combine tangential upwinding with ``low_froude`` 1 or 2 as
+a general setting.  It worked at Wax Lake, but it wrecked the bed in the moving
+sand hump test, and waves can grow, or persist in a deep, slow pool after a large
+disturbance.
+
+Some cautions with tangential upwinding alone:
+
+* In a short channel with a fixed water level at both ends, waves kept running
+  back and forth with DE1.  With a steady inflow at one end the flow settled.
+
+* In the moving sand hump test the flat bed moved by 0.04 mm, which fails that
+  test's limit of 0.001 mm.  The hump itself was within its limits.
+
+* Flood fronts can arrive a little earlier.
+
+Compare the results with a run on the default settings, and check the roughness
+again: values calibrated on the default settings may have been making up for the
+numerical drag, and may be too low.
 
 
 .. seealso::

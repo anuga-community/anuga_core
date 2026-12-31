@@ -5191,8 +5191,9 @@ A sediment fraction is a tracer -- so it is transported by the machinery of
         Do not use 1 or 2 for tsunami, tides or other waves in deep water,
         or where friction is small: spurious waves are then left undamped.
 
-        With DE_ader2 use 2: it keeps the full damping in still water (Froude
-        number below 0.001), where 1 lets round-off grow into waves.
+        With DE_ader2 do not use 1: it lets round-off grow into waves in still
+        water, where 2 keeps the full damping (Froude number below 0.001). Do
+        not combine 1 or 2 with tangential upwinding there either.
 
         The value may also carry the flag LOW_FROUDE_TANGENTIAL_UPWIND
         (e.g. ``LOW_FROUDE_1 | LOW_FROUDE_TANGENTIAL_UPWIND``); see
@@ -5221,8 +5222,11 @@ A sediment fraction is a tracer -- so it is transported by the machinery of
         scaling, so the flag combines with any low_froude mode. In still water
         (Froude number below 0.001) the full diffusion is kept.
 
-        Default off. Sets or clears the LOW_FROUDE_TANGENTIAL_UPWIND bit of
-        low_froude; call it after set_low_froude.
+        Default off. Try it with low_froude 0 first. With DE_ader2 do not
+        combine it with low_froude 1 or 2: spurious waves can then grow.
+
+        Sets or clears the LOW_FROUDE_TANGENTIAL_UPWIND bit of low_froude; call
+        it after set_low_froude.
         """
 
         if flag:
