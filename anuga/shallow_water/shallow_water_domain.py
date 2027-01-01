@@ -8543,6 +8543,20 @@ A sediment fraction is a tracer -- so it is transported by the machinery of
                 if c is not None:
                     Q.centroid_values[:] = Q.centroid_values / c
 
+    def set_fractional_step_operator(self, operator):
+        """Add a fractional step operator.
+
+        Which operators need the host copy, and which cells of it, is worked
+        out on the first step. It is forgotten here so that an operator added
+        between two ``evolve()`` calls is seen. Not in parallel: working it
+        out again is collective, and one rank may add an operator alone.
+        """
+        super().set_fractional_step_operator(operator)
+        if not self.parallel:
+            for name in ('_cached_has_cpu_only_ops', '_gpu_local_operators',
+                         '_gpu_local_cells'):
+                self.__dict__.pop(name, None)
+
     def _has_cpu_only_fractional_operators(self):
         """Check if any fractional step operators require CPU execution.
 
@@ -8552,7 +8566,8 @@ A sediment fraction is a tracer -- so it is transported by the machinery of
         Boyd_box_operator/Boyd_pipe_operator are GPU-safe via GPUCulvertManager.
         Inlet_operator with GPU support doesn't need CPU sync.
 
-        Result is cached after first call since operators don't change during simulation.
+        Result is cached, until an operator is added (see
+        set_fractional_step_operator).
         """
         # Check cache first
         if hasattr(self, '_cached_has_cpu_only_ops'):

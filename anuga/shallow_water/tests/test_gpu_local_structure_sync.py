@@ -25,7 +25,24 @@ class Idle_operator(anuga.Operator):
         pass
 
 
-def run(local, rain=False, other_host_operator=False, rebuild=False):
+class Source_operator(anuga.Operator):
+    """A host operator which adds water to the first 40 cells."""
+
+    def __call__(self):
+        stage = self.domain.quantities['stage'].centroid_values
+        stage[:40] += 0.01*self.domain.get_timestep()
+
+
+def add_bridge(domain, x0, y):
+    return anuga.Internal_boundary_operator(
+        domain, bridge_law, width=8.0,
+        end_points=[[x0, y], [x0 + 20.0, y]],
+        use_velocity_head=False, smoothing_timescale=5.0,
+        logging=False, verbose=False)
+
+
+def run(local, rain=False, other_host_operator=False, rebuild=False,
+        later=None):
     previous = os.environ.get('ANUGA_GPU_LOCAL_SYNC')
     os.environ['ANUGA_GPU_LOCAL_SYNC'] = '1' if local else '0'
     try:
@@ -43,11 +60,7 @@ def run(local, rain=False, other_host_operator=False, rebuild=False):
         # Two that share cells, so the order between them matters, and one
         # apart from them.
         for y, x0 in ((20.0, 90.0), (22.0, 90.0), (40.0, 95.0)):
-            structures.append(anuga.Internal_boundary_operator(
-                domain, bridge_law, width=8.0,
-                end_points=[[x0, y], [x0 + 20.0, y]],
-                use_velocity_head=False, smoothing_timescale=5.0,
-                logging=False, verbose=False))
+            structures.append(add_bridge(domain, x0, y))
             if rain:
                 anuga.Rate_operator(domain, rate=1.0e-4)
         if other_host_operator:
@@ -57,6 +70,11 @@ def run(local, rain=False, other_host_operator=False, rebuild=False):
         for finaltime in (6.0, 10.0):
             for _ in domain.evolve(yieldstep=2.0, finaltime=finaltime):
                 pass
+            if later is not None and finaltime == 6.0:
+                if later == 'bridge':
+                    structures.append(add_bridge(domain, 90.0, 10.0))
+                else:
+                    Source_operator(domain)
             if rebuild:
                 # As many setters do: the next evolve() makes a new one.
                 domain.gpu_interface = None
@@ -82,6 +100,7 @@ class Test_gpu_local_structure_sync(unittest.TestCase):
         for a, b in zip(full_structures, part_structures):
             self.assertGreater(abs(b.accumulated_flow), 1.0)
             self.assertEqual(a.accumulated_flow, b.accumulated_flow)
+        return domain, part_structures
 
     def test_bridges_alone(self):
         self.check_same()
@@ -97,6 +116,24 @@ class Test_gpu_local_structure_sync(unittest.TestCase):
     def test_another_host_operator_keeps_the_full_copy(self):
         _, domain, _ = run(local=True, other_host_operator=True)
         self.assertEqual(len(domain._gpu_local_operators), 0)
+
+    def test_bridge_added_between_evolve_calls(self):
+        full, _, full_structures = run(local=False, later='bridge')
+        part, domain, part_structures = run(local=True, later='bridge')
+        self.assertIn(part_structures[-1], domain._gpu_local_operators)
+        self.assertEqual(len(domain._gpu_local_operators), 4)
+        for name in full:
+            num.testing.assert_array_equal(part[name], full[name], err_msg=name)
+        self.assertEqual(part_structures[-1].accumulated_flow,
+                         full_structures[-1].accumulated_flow)
+
+    def test_host_operator_added_between_evolve_calls(self):
+        full, _, _ = run(local=False, later='source')
+        part, domain, _ = run(local=True, later='source')
+        # It needs the whole domain, so the full copy comes back.
+        self.assertEqual(len(domain._gpu_local_operators), 0)
+        for name in full:
+            num.testing.assert_array_equal(part[name], full[name], err_msg=name)
 
 
 if __name__ == '__main__':
