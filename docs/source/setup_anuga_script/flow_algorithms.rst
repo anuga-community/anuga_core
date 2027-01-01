@@ -531,6 +531,25 @@ disturbance.
 
 Some cautions with the HLLC-type flux alone:
 
+* Do not use it with DE0.  Errors can then grow as the mesh is refined, even in a
+  smooth wave.
+
+* Avoid it where there are strong hydraulic jumps, with a Froude number of about 3
+  or more upstream, such as below a spillway or a dam breach.  The jump can
+  buckle and move.  In tests without friction on an irregular mesh it moved by
+  about one cell at Froude numbers of 3 to 5, and by up to 13 cells at 10.  The
+  default flux held it in place.
+
+* Be careful with still water over a very rough, partly dry bed, such as
+  random deep pits one cell wide.  The protection in still water covers
+  round-off, but not larger disturbances: over pits 40 cm deep, a disturbance of
+  1 mm grew to waves of 12 to 17 cm in 3 of 20 tests, with or without friction.
+  This did not happen with the default flux, or over gentler beds.
+
+* Without friction, weak cross currents can carry on downstream of a jump, and changed
+  the level by up to 4 mm in one test.  A Manning's n of 0.01 removed almost all
+  of this.
+
 * In a short channel with a fixed water level at both ends, waves kept running
   back and forth with DE1.  With a steady inflow at one end the flow settled.
 

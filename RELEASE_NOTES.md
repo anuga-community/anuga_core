@@ -40,7 +40,8 @@
 * The docs now call the option set by `set_tangential_upwind` the HLLC-type flux.
   The function and its setting are unchanged. The advice is stricter: for a river
   whose levels are too high, try this flux alone first, and do not combine it with
-  `low_froude` 1 or 2 in `DE_ader2`.
+  `low_froude` 1 or 2 in `DE_ader2`. New cautions cover `DE0`, strong hydraulic
+  jumps, and still water over very rough, partly dry beds.
 
 * The `deep_wave` validation test now checks the wave height and the cross-channel
   flow. Before, it passed even when spurious waves reached 14 times the wave.
