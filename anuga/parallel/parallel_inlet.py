@@ -320,6 +320,8 @@ class Parallel_Inlet(Inlet):
     def set_elevations(self,elevation):
 
         self.domain.quantities['elevation'].centroid_values.put(self.triangle_indices, elevation)
+        # The device keeps its own copy of the bed once it is mapped.
+        self.domain.sync_elevation_to_device()
 
 
     def set_stages_evenly(self,volume):

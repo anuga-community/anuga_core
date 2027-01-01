@@ -6,6 +6,8 @@ __author__ = "gareth"
 __date__ = "$01/08/2014 4:46:39 PM$"
 
 
+import weakref
+
 import numpy as num
 from anuga.operators.base_operator import Operator
 from anuga import Quantity
@@ -112,7 +114,12 @@ class Collect_max_quantities_operator(Operator):
             domain.quantities_to_be_stored.update({qname: 4 for qname in names})
 
         self._gpu_initialized = False
-        self._gpu_dom = None
+        # Weak reference to the GPU interface holding the device maxima. Never a
+        # strong one: the domain drops its interface to have it rebuilt, and if
+        # this operator kept the old one alive it would be finalized only after
+        # the new one had mapped the same host arrays, unmapping them (#623).
+        self._gpu_interface_ref = None
+        self._gpu_tracers = 0       # tracers the device arrays were made for
         # True once a max update has run; until then there is nothing to sync
         # (keeps the pre-update -max_float sentinel out of the stored frames).
         self._collected = False
@@ -152,17 +159,30 @@ class Collect_max_quantities_operator(Operator):
                 "gpu_max_quantities_init failed — check device memory availability"
             )
         self._gpu_initialized = True
-        self._gpu_dom = gpu_interface.gpu_dom
+        self._gpu_tracers = domain.number_of_tracers
+        self._gpu_interface_ref = weakref.ref(gpu_interface)
 
     def _gpu_dom_or_none(self):
         """The GPUDomain whose device arrays hold the live maxima, else None."""
         if not self._gpu_initialized:
             return None
         gpu_interface = getattr(self.domain, 'gpu_interface', None)
-        gpu_dom = getattr(gpu_interface, 'gpu_dom', None)
-        if gpu_dom is None or gpu_dom is not self._gpu_dom:
+        if (gpu_interface is None or self._gpu_interface_ref is None
+                or self._gpu_interface_ref() is not gpu_interface):
             return None
-        return gpu_dom
+        return getattr(gpu_interface, 'gpu_dom', None)
+
+    def release_gpu(self):
+        """Bring the maxima to the host and let go of the device arrays.
+
+        The domain calls this just before it drops its GPU interface. The next
+        update starts new device arrays from the host maxima.
+        """
+        gpu_dom = self._gpu_dom_or_none()
+        if gpu_dom is not None and self._collected:
+            self._pull_from_device(gpu_dom)
+        self._gpu_initialized = False
+        self._gpu_interface_ref = None
 
     def __getstate__(self):
         # The device arrays belong to a GPUDomain that is not pickled (the
@@ -170,7 +190,7 @@ class Collect_max_quantities_operator(Operator):
         # new GPUDomain, seeded from the host arrays saved here.
         state = self.__dict__.copy()
         state['_gpu_initialized'] = False
-        state['_gpu_dom'] = None
+        state['_gpu_interface_ref'] = None
         return state
 
     def sync_to_host(self):
@@ -189,16 +209,27 @@ class Collect_max_quantities_operator(Operator):
             return
         gpu_dom = self._gpu_dom_or_none()
         if gpu_dom is not None:
-            from anuga.shallow_water.sw_domain_gpu_ext import (
-                get_max_quantities_gpu, get_max_tracers_gpu)
-            get_max_quantities_gpu(gpu_dom,
-                                   self.max_stage, self.max_depth,
-                                   self.max_speed, self.max_uh)
             if self._tracer_names:
                 self._check_tracers_unchanged(self.domain)
-                get_max_tracers_gpu(gpu_dom, self.max_tracer)
+            self._pull_from_device(gpu_dom)
         if self.store_to_sww:
             self._copy_to_domain_quantities()
+
+    def _pull_from_device(self, gpu_dom):
+        from anuga.shallow_water.sw_domain_gpu_ext import (
+            get_max_quantities_gpu, get_max_tracers_gpu)
+        get_max_quantities_gpu(gpu_dom,
+                               self.max_stage, self.max_depth,
+                               self.max_speed, self.max_uh)
+        n_names = len(self._tracer_names)
+        if 0 < n_names <= self._gpu_tracers:
+            # One row per tracer the domain had when they were made, which can
+            # be more than are collected; ours are the first.
+            # Device tracer maxima start at zero, not from the host's, so
+            # merge: the host keeps those from before a rebuild or a restart.
+            device = num.zeros((self._gpu_tracers, self.max_tracer.shape[1]))
+            get_max_tracers_gpu(gpu_dom, device)
+            num.maximum(self.max_tracer, device[:n_names], out=self.max_tracer)
 
     def _copy_to_domain_quantities(self):
         d = self.domain
@@ -284,7 +315,7 @@ class Collect_max_quantities_operator(Operator):
                     inv_h = num.where(depth > self._minimum_allowed_height,
                                       1.0 / num.maximum(depth, 1e-300), 0.0)
                     num.maximum(self.max_tracer,
-                                domain.tracer_conserved_values * inv_h,
+                                domain.tracer_conserved_values[:len(self._tracer_names)] * inv_h,
                                 out=self.max_tracer)
 
                 if self.store_to_sww:
@@ -300,6 +331,11 @@ class Collect_max_quantities_operator(Operator):
         numbers would look entirely plausible.
         """
         current = list(domain.get_tracer_names())
+        # Not the ones evolve() itself puts at the end for the sediment closure
+        # (<name>_upper or <name>_nearbed_ratio): the rows before them stand.
+        nearbed = getattr(domain, 'sediment_nearbed_base', -1)
+        if nearbed >= 0 and current[:nearbed] == self._tracer_names:
+            return
         if current != self._tracer_names:
             raise RuntimeError(
                 'tracers changed after Collect_max_quantities_operator was '
