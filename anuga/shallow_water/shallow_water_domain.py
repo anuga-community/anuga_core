@@ -1015,7 +1015,7 @@ class Domain(Generic_Domain):
         # The mode-2 ('unified') GPU interface wraps a cdef GPUDomain with a
         # non-trivial __cinit__ (not picklable) and holds device handles. Drop
         # it; _ensure_gpu_interface() rebuilds it lazily after unpickling.
-        state.pop('gpu_interface', None)
+        state.pop('_gpu_interface', None)
         state.pop('_gpu_boundary_info_initialized', None)
         # What is registered on that interface goes with it. Kept, the restored
         # domain takes its culverts for registered on a device that no longer
@@ -1035,6 +1035,30 @@ class Domain(Generic_Domain):
         # That one does not have the boundary values yet: evolve skips its
         # initial step on a restored domain, and with it their update.
         self._boundary_values_stale = True
+
+    #------------------------------------------------
+    # The mode-2 device interface
+    #------------------------------------------------
+    _gpu_interface = None
+
+    @property
+    def gpu_interface(self):
+        """The mode-2 ('unified') device interface, or None.
+
+        Many setters assign None to have it rebuilt on demand. Operators that
+        keep state on the device are told first, so that they can save it and
+        let the old interface go before a new one maps the same arrays.
+        """
+        return self._gpu_interface
+
+    @gpu_interface.setter
+    def gpu_interface(self, interface):
+        if self._gpu_interface is not None and interface is not self._gpu_interface:
+            for op in self.fractional_step_operators:
+                release = getattr(op, 'release_gpu', None)
+                if release is not None:
+                    release()
+        self._gpu_interface = interface
 
     #------------------------------------------------
     # Generic passive tracers
