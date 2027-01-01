@@ -223,10 +223,10 @@ def generate_mesh(points=None,
         if verbose:
             print('TRIANGLE (triangle):')
             print('  Input sizes')
-            print('    vertices: %g'% points.size)
-            print('    segments: %g'% segments.size)
-            print('    holes:    %g'% holes.size)
-            print('    regions:  %g'% regions.size)
+            print('    vertices: %d' % len(points))
+            print('    segments: %d' % len(segments))
+            print('    holes:    %d' % len(holes))
+            print('    regions:  %d' % len(regions))
 
         out_tri = triang.triangulate(in_tri,mode)
 
@@ -301,18 +301,10 @@ def generate_mesh(points=None,
         if verbose:
             print('TRIANGLE (meshpy):')
             print('  Input sizes')
-            print('    vertices: %g'% points.size)
-            print('    segments: %g'% segments.size)
-            print('    holes:    %g'% holes.size)
-            print('    regions:  %g'% regions.size)
-
-
-        if verbose:
-            print(70*'=')
-            print('in_tri')
-            print(70*'=')
-            in_tri.dump()
-
+            print('    vertices: %d' % len(points))
+            print('    segments: %d' % len(segments))
+            print('    holes:    %d' % len(holes))
+            print('    regions:  %d' % len(regions))
 
         # Triangle is a C library driven via string options;
         # numeric parameters (e.g. a0.01) are parsed using C’s locale‑aware routines,
@@ -338,12 +330,6 @@ def generate_mesh(points=None,
 
         if refinement_func is not None and user_test_errors:
             raise user_test_errors[0]
-
-        if verbose:
-            print(70*'=')
-            print('out_tri')
-            print(70*'=')
-            out_tri.dump()
 
         if len(out_tri.points) != 0:
             pointlist = num.ascontiguousarray(out_tri.points).reshape(-1,2)
@@ -389,9 +375,9 @@ def generate_mesh(points=None,
 
     if verbose:
         print('  Output sizes')
-        print('    vertices:  %g'% pointlist.size)
-        print('    triangles: %g' % trianglelist.size)
-        print('    segments:  %g'% segmentlist.size)
+        print('    vertices:  %d' % len(pointlist))
+        print('    triangles: %d' % len(trianglelist))
+        print('    segments:  %d' % len(segmentlist))
 
     mesh_dict = {}
     # the values as arrays
@@ -418,10 +404,6 @@ def generate_mesh(points=None,
 
     if mesh_dict['generatedtriangleneighborlist'].shape[1] == 0:
         mesh_dict['generatedtriangleneighborlist'] = None
-
-    if verbose:
-        from pprint import pprint
-        pprint(mesh_dict)
 
     if trianglelist.shape[0] == 0:
         # There are no triangles.
