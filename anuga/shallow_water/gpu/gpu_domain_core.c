@@ -1488,17 +1488,6 @@ void gpu_sync_friction_to_device(struct gpu_domain *GD)
     #pragma omp target update to(friction_cv[0:n])
 }
 
-// Push the bed elevation (centroid AND edge) to the device on its own.
-//
-// Like friction, the bed is mapped once and gpu_domain_sync_to_device() does
-// not carry it -- normally z never changes. When it does change on the host
-// (set_quantity('elevation', ...) mid-run, Set_elevation_operator, the erosion
-// operators) the device would keep the old bed. Worse, those operators keep
-// the depth by moving stage with the bed, and stage DOES reach the device, so
-// the stale bed under the new stage creates water: +10% in a small test.
-// Edge values too, because the DE algorithms use a discontinuous bed and read
-// bed_ev directly. Safe with sediment: the device owns z then, but every path
-// that writes z on the host pulls it from the device first.
 // Copy stage, momenta and height of a few cells, for an operator that runs on
 // the host but only reads and writes those cells (a structure). buf holds
 // 4*m doubles and is scratch space owned by the caller.
@@ -1564,6 +1553,17 @@ void gpu_sync_cells_to_device(struct gpu_domain *GD, int m, int *ids, double *bu
     }
 }
 
+// Push the bed elevation (centroid AND edge) to the device on its own.
+//
+// Like friction, the bed is mapped once and gpu_domain_sync_to_device() does
+// not carry it -- normally z never changes. When it does change on the host
+// (set_quantity('elevation', ...) mid-run, Set_elevation_operator, the erosion
+// operators) the device would keep the old bed. Worse, those operators keep
+// the depth by moving stage with the bed, and stage DOES reach the device, so
+// the stale bed under the new stage creates water: +10% in a small test.
+// Edge values too, because the DE algorithms use a discontinuous bed and read
+// bed_ev directly. Safe with sediment: the device owns z then, but every path
+// that writes z on the host pulls it from the device first.
 void gpu_sync_bed_to_device(struct gpu_domain *GD)
 {
     if (!GD->gpu_initialized) return;

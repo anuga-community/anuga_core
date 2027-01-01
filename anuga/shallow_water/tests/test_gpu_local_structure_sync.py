@@ -25,7 +25,7 @@ class Idle_operator(anuga.Operator):
         pass
 
 
-def run(local, rain=False, other_host_operator=False):
+def run(local, rain=False, other_host_operator=False, rebuild=False):
     previous = os.environ.get('ANUGA_GPU_LOCAL_SYNC')
     os.environ['ANUGA_GPU_LOCAL_SYNC'] = '1' if local else '0'
     try:
@@ -57,6 +57,9 @@ def run(local, rain=False, other_host_operator=False):
         for finaltime in (6.0, 10.0):
             for _ in domain.evolve(yieldstep=2.0, finaltime=finaltime):
                 pass
+            if rebuild:
+                # As many setters do: the next evolve() makes a new one.
+                domain.gpu_interface = None
 
         state = {name: domain.quantities[name].centroid_values.copy()
                  for name in ('stage', 'xmomentum', 'ymomentum')}
@@ -85,6 +88,11 @@ class Test_gpu_local_structure_sync(unittest.TestCase):
 
     def test_bridges_between_rain_operators(self):
         self.check_same(rain=True)
+
+    def test_interface_rebuilt_between_evolve_calls(self):
+        # On a GPU build a reference kept to the old interface crashes the
+        # next kernel (#623).
+        self.check_same(rebuild=True)
 
     def test_another_host_operator_keeps_the_full_copy(self):
         _, domain, _ = run(local=True, other_host_operator=True)

@@ -1026,7 +1026,6 @@ class Domain(Generic_Domain):
         state.pop('_cached_has_cpu_only_ops', None)
         state.pop('_gpu_local_operators', None)
         state.pop('_gpu_local_cells', None)
-        state.pop('_gpu_bed_sent_to', None)
         return state
 
     def __setstate__(self, state):
@@ -8650,7 +8649,6 @@ A sediment fraction is a tracer -- so it is transported by the machinery of
         # With any operator that needs the whole domain, nothing is gained by
         # copying cells for the others.
         self._gpu_local_operators = set() if result else set(local_ops)
-        self._gpu_bed_sent_to = None
         self._gpu_local_cells = None
         if self._gpu_local_operators:
             cells = []
@@ -8792,12 +8790,6 @@ A sediment fraction is a tracer -- so it is transported by the machinery of
                 if local and not cells_on_host:
                     self.gpu_interface.sync_cells_from_device(*self._gpu_local_cells)
                     cells_on_host = True
-                    # The host's bed can differ from the device's at the start
-                    # of a run. The full copy sends it every step, so send it
-                    # once; these operators never change it.
-                    if self._gpu_bed_sent_to is not self.gpu_interface:
-                        self.gpu_interface.sync_bed_to_device()
-                        self._gpu_bed_sent_to = self.gpu_interface
                 elif cells_on_host and not local:
                     self.gpu_interface.sync_cells_to_device(*self._gpu_local_cells)
                     cells_on_host = False
