@@ -546,9 +546,10 @@ Some cautions with the HLLC-type flux alone:
   1 mm grew to waves of 12 to 17 cm in 3 of 20 tests, with or without friction.
   This did not happen with the default flux, or over gentler beds.
 
-* Without friction, weak cross currents can carry on downstream of a jump, and changed
-  the level by up to 4 mm in one test.  A Manning's n of 0.01 removed almost all
-  of this.
+* Without friction, weak cross currents can carry on downstream of a jump.  They
+  changed the level by 3 to 6 mm in a channel three cells wide, but only by about
+  0.4 mm in one 20 cells wide.  In the narrow channel a Manning's n of 0.01
+  reduced this to about 0.1 mm.
 
 * In a short channel with a fixed water level at both ends, waves kept running
   back and forth with DE1.  With a steady inflow at one end the flow settled.
