@@ -63,6 +63,14 @@
   * A box culvert of width 0, or any culvert with no barrels, now passes no
     water. It filled the solution with NaN.
 
+* In unified mode, which includes the GPU, a run can be changed between two
+  `evolve()` calls or at a yield (#631, raised by Petar Milevski). None of these
+  gave a warning:
+  * A culvert added on a GPU to a model that already had one used old values.
+  * So did an operator that runs on the CPU, added to a parallel GPU run.
+  * Culverts stopped carrying water after a change that rebuilds the device
+    interface, such as `add_tracer`.
+
 # ANUGA 4.2.0
 
 ANUGA 4.2.0 adds **meshes sized from a DEM's flow paths**, a
