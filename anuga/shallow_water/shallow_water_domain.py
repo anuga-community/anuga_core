@@ -5249,6 +5249,9 @@ A sediment fraction is a tracer -- so it is transported by the machinery of
 
         Default off. Try it with low_froude 0 first. With DE_ader2 do not
         combine it with low_froude 1 or 2: spurious waves can then grow.
+        Do not use it with DE0, and avoid it at strong hydraulic jumps (Froude
+        number of about 3 or more) and in still water over very rough, partly
+        dry beds; see the flow algorithms page of the documentation.
 
         Sets or clears the LOW_FROUDE_TANGENTIAL_UPWIND bit of low_froude; call
         it after set_low_froude.
