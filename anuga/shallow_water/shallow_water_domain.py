@@ -6926,6 +6926,9 @@ A sediment fraction is a tracer -- so it is transported by the machinery of
         if self.store is True and (self.get_relative_time() == 0.0 or self.evolved_called is False):
             self.initialise_storage()
 
+        # Operators added since the last evolve(), on any rank.
+        self._sync_added_operators()
+
         # Eagerly run the mode-2 fractional-step setup (Boyd culvert registration
         # and CPU-only-operator detection) so its log lines print before the first
         # yielded step instead of after the t=0 yield. Cached, so the first
@@ -6998,6 +7001,8 @@ A sediment fraction is a tracer -- so it is transported by the machinery of
             # Likewise a bed change: its ghost cells are refreshed here.
             self._sync_riverwall_to_device()
             self._sync_bed_ghosts()
+            # And an operator may have been added, perhaps on one rank only.
+            self._sync_added_operators()
 
             self.yieldstep_counter += 1
 
@@ -8549,16 +8554,34 @@ A sediment fraction is a tracer -- so it is transported by the machinery of
     def set_fractional_step_operator(self, operator):
         """Add a fractional step operator.
 
-        Which operators need the host copy, and which cells of it, is worked
-        out on the first step. It is forgotten here so that an operator added
-        between two ``evolve()`` calls is seen. Not in parallel: working it
-        out again is collective, and one rank may add an operator alone.
+        What was worked out from the list of operators is forgotten, so that an
+        operator added between two ``evolve()`` calls, or at a yield, is seen.
+        In parallel that waits for _sync_added_operators(): working it out again
+        is collective, and one rank may add an operator alone.
         """
         super().set_fractional_step_operator(operator)
-        if not self.parallel:
-            for name in ('_cached_has_cpu_only_ops', '_gpu_local_operators',
-                         '_gpu_local_cells'):
-                self.__dict__.pop(name, None)
+        if self.parallel:
+            self._operators_added = True
+        else:
+            self._forget_operator_choices()
+
+    def _forget_operator_choices(self):
+        """Have what depends on the list of operators worked out again."""
+        for name in ('_cached_has_cpu_only_ops', '_gpu_local_operators',
+                     '_gpu_local_cells', '_cached_operators_leave_ghosts_stale',
+                     '_culvert_order_checked'):
+            self.__dict__.pop(name, None)
+
+    def _sync_added_operators(self):
+        """Let all ranks see that one of them has added an operator (#631).
+
+        Collective in parallel. Called where every rank is at the same point:
+        at the start of evolve() and after each yield.
+        """
+        if not self.parallel or self.multiprocessor_mode != MULTIPROCESSOR_GPU:
+            return
+        if self._any_rank(self.__dict__.pop('_operators_added', False)):
+            self._forget_operator_choices()
 
     def _has_cpu_only_fractional_operators(self):
         """Check if any fractional step operators require CPU execution.
@@ -8570,7 +8593,7 @@ A sediment fraction is a tracer -- so it is transported by the machinery of
         Inlet_operator with GPU support doesn't need CPU sync.
 
         Result is cached, until an operator is added (see
-        set_fractional_step_operator).
+        set_fractional_step_operator and _sync_added_operators).
         """
         # Check cache first
         if hasattr(self, '_cached_has_cpu_only_ops'):
@@ -8680,9 +8703,9 @@ A sediment fraction is a tracer -- so it is transported by the machinery of
         # The culvert batch works on the device copy only. When the host copy is
         # the live one, the push back to the device would overwrite what the
         # batch did, so the culverts then run one by one on the host as well.
-        if culverts and not result and self.gpu_culvert_manager is None:
+        if culverts and not result:
             self.gpu_culvert_manager = manager
-            manager.register_all()
+            manager.update()
 
         rank = getattr(self, 'processor', 0)
         if local_result:

@@ -15,6 +15,8 @@ Usage:
     manager.apply_all()  # replaces domain.apply_fractional_steps() for culverts
 """
 
+import weakref
+
 import numpy as np
 
 
@@ -33,6 +35,10 @@ class GPUCulvertManager:
         self._registered_params = []  # what the C kernels hold for each one
         self._initialized = False
         self._mapped = False
+        # The device interface the culverts are registered with. Weak, so as not
+        # to keep an old one, and its mapping of the domain's arrays, alive.
+        self._interface = lambda: None
+        self._reported = 0           # culverts in the last message about them
 
     @staticmethod
     def _is_boyd_box(op):
@@ -326,9 +332,11 @@ class GPUCulvertManager:
                     n_parallel += 1
 
         self._initialized = True
+        self._interface = weakref.ref(self.domain.gpu_interface)
 
         rank = getattr(self.domain, 'processor', 0)
-        if self.culvert_ids:
+        if self.culvert_ids and len(self.culvert_ids) != self._reported:
+            self._reported = len(self.culvert_ids)
             # The unified culvert kernels target a GPU only when offload is active;
             # otherwise they run as CPU-multicore OpenMP. Report where they run so
             # the log is not misleading on a CPU build / with offload disabled.
@@ -342,6 +350,26 @@ class GPUCulvertManager:
             if n_parallel:
                 msg += f" ({n_local} local, {n_parallel} cross-boundary MPI)"
             print(msg)
+
+    def update(self):
+        """Register the culverts again if the batch is out of date (#631).
+
+        It is when a culvert has been added since, or when the device interface
+        has been rebuilt: the new one knows no culverts. The C layer sizes its
+        buffers when it maps them, so the whole batch is made again. What the
+        kernels smooth is kept on the operators (see _update_operator_stats).
+        """
+        same_interface = self._interface() is self.domain.gpu_interface
+        culverts = [op for op in self.domain.fractional_step_operators
+                    if self.is_boyd_operator(op)]
+        if (same_interface and len(culverts) == len(self.operators)
+                and all(a is b for a, b in zip(culverts, self.operators))):
+            return
+        if same_interface:
+            self.finalize()
+        else:
+            self._forget()
+        self.register_all()
 
     def map_to_gpu(self):
         """Map scratch buffers to GPU. Call after register_all() and GPU domain init."""
@@ -360,6 +388,8 @@ class GPUCulvertManager:
         This replaces the per-culvert __call__() that would normally happen
         in apply_fractional_steps(). Only 2 GPU sync points total.
         """
+        if self._interface() is not self.domain.gpu_interface:
+            self.update()
         if not self._mapped:
             self.map_to_gpu()
 
@@ -404,11 +434,16 @@ class GPUCulvertManager:
         if self._initialized:
             from anuga.shallow_water import sw_domain_gpu_ext as ext
             ext.finalize_all_culvert_operators(self.domain.gpu_interface.gpu_dom)
-            self._initialized = False
-            self._mapped = False
-            self.culvert_ids.clear()
-            self.operators.clear()
-            self._registered_params.clear()
+            self._forget()
+
+    def _forget(self):
+        """Start afresh, leaving what the C layer holds alone."""
+        self._initialized = False
+        self._mapped = False
+        self._interface = lambda: None
+        self.culvert_ids.clear()
+        self.operators.clear()
+        self._registered_params.clear()
 
     @property
     def num_culverts(self):

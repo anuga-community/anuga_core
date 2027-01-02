@@ -8,6 +8,7 @@ python_sources = [
   'test_culvert_cpu_memory.py',
   'test_culvert_shared_triangles.py',
   'test_culvert_changed_in_run.py',
+  'test_culvert_added_in_run.py',
   'test_inflow_momentum_dry.py',
   'test_culvert_with_host_operator.py',
   'test_inlet_operator.py',
