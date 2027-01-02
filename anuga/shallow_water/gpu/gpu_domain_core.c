@@ -1488,6 +1488,71 @@ void gpu_sync_friction_to_device(struct gpu_domain *GD)
     #pragma omp target update to(friction_cv[0:n])
 }
 
+// Copy stage, momenta and height of a few cells, for an operator that runs on
+// the host but only reads and writes those cells (a structure). buf holds
+// 4*m doubles and is scratch space owned by the caller.
+void gpu_sync_cells_from_device(struct gpu_domain *GD, int m, int *ids, double *buf)
+{
+    if (!GD->gpu_initialized || m <= 0) return;
+
+    double *stage_cv = GD->D.stage_centroid_values;
+    double *xmom_cv = GD->D.xmom_centroid_values;
+    double *ymom_cv = GD->D.ymom_centroid_values;
+    double *height_cv = GD->D.height_centroid_values;
+
+#ifdef CPU_ONLY_MODE
+    #pragma omp parallel for
+#else
+    #pragma omp target teams distribute parallel for map(to: ids[0:m]) map(from: buf[0:4*m])
+#endif
+    for (int j = 0; j < m; j++) {
+        int k = ids[j];
+        buf[4*j] = stage_cv[k];
+        buf[4*j + 1] = xmom_cv[k];
+        buf[4*j + 2] = ymom_cv[k];
+        buf[4*j + 3] = height_cv[k];
+    }
+
+    for (int j = 0; j < m; j++) {
+        int k = ids[j];
+        stage_cv[k] = buf[4*j];
+        xmom_cv[k] = buf[4*j + 1];
+        ymom_cv[k] = buf[4*j + 2];
+        height_cv[k] = buf[4*j + 3];
+    }
+}
+
+void gpu_sync_cells_to_device(struct gpu_domain *GD, int m, int *ids, double *buf)
+{
+    if (!GD->gpu_initialized || m <= 0) return;
+
+    double *stage_cv = GD->D.stage_centroid_values;
+    double *xmom_cv = GD->D.xmom_centroid_values;
+    double *ymom_cv = GD->D.ymom_centroid_values;
+    double *height_cv = GD->D.height_centroid_values;
+
+    for (int j = 0; j < m; j++) {
+        int k = ids[j];
+        buf[4*j] = stage_cv[k];
+        buf[4*j + 1] = xmom_cv[k];
+        buf[4*j + 2] = ymom_cv[k];
+        buf[4*j + 3] = height_cv[k];
+    }
+
+#ifdef CPU_ONLY_MODE
+    #pragma omp parallel for
+#else
+    #pragma omp target teams distribute parallel for map(to: ids[0:m], buf[0:4*m])
+#endif
+    for (int j = 0; j < m; j++) {
+        int k = ids[j];
+        stage_cv[k] = buf[4*j];
+        xmom_cv[k] = buf[4*j + 1];
+        ymom_cv[k] = buf[4*j + 2];
+        height_cv[k] = buf[4*j + 3];
+    }
+}
+
 // Push the bed elevation (centroid AND edge) to the device on its own.
 //
 // Like friction, the bed is mapped once and gpu_domain_sync_to_device() does

@@ -112,6 +112,11 @@ class Internal_boundary_operator(anuga.Structure_operator):
             return Q
 
     ``smoothing_timescale > 0`` can be used to make ``Q`` vary more slowly.
+
+    In the unified compute mode on a GPU only the cells of the structure are
+    brought back to the host each step. A function that looks up water levels
+    elsewhere in the domain sees those of the last yield step, unless the
+    environment variable ``ANUGA_GPU_LOCAL_SYNC=0`` is set.
     """
 
 

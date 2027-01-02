@@ -175,6 +175,16 @@ class GPU_OMP_interface:
         from anuga.shallow_water.sw_domain_gpu_ext import sync_friction_to_device
         sync_friction_to_device(self.gpu_dom)
 
+    def sync_cells_from_device(self, ids, buf):
+        """Pull the state of a few cells (see Domain._gpu_local_operators)."""
+        from anuga.shallow_water.sw_domain_gpu_ext import sync_cells_from_device
+        sync_cells_from_device(self.gpu_dom, ids, buf)
+
+    def sync_cells_to_device(self, ids, buf):
+        """Push the state of a few cells."""
+        from anuga.shallow_water.sw_domain_gpu_ext import sync_cells_to_device
+        sync_cells_to_device(self.gpu_dom, ids, buf)
+
     def sync_bed_to_device(self):
         """Push the bed elevation centroid and edge values to the device."""
         from anuga.shallow_water.sw_domain_gpu_ext import sync_bed_to_device

@@ -8,6 +8,7 @@ python_sources = [
 'test_boundaries_sw.py',
 'test_collinear_centroids.py',
 'test_file_boundary_starttime.py',
+'test_gpu_local_structure_sync.py',
 'test_extrapolation_sw.py',
 'test_flow_algorithms.py',
 'test_restart.py',
