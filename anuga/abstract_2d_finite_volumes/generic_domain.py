@@ -920,7 +920,7 @@ class Generic_Domain:
         if multiprocessor_mode in [1,2]:
             self.multiprocessor_mode = multiprocessor_mode
         else:
-            raise Exception('multiprocessor mode {multiprocessor_mode} not supported')
+            raise Exception(f'multiprocessor mode {multiprocessor_mode} not supported')
 
     def get_multiprocessor_mode(self):
         """

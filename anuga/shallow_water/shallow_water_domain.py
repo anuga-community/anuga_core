@@ -281,8 +281,8 @@ def gpu_startup_banner(numprocs: int,
 
         if numprocs > num_devices:
             lines.append(f'| WARNING: {numprocs} MPI ranks but only {num_devices} GPU(s). Ranks map round-robin')
-            lines.append(f'|          (rank % {num_devices}), so several ranks share one device. Mode-2 MPI')
-            lines.append('|          expects ONE RANK PER GPU. Measured: up to ~3x SLOWER than one')
+            lines.append(f'|          (rank % {num_devices}), so several ranks share one device. Unified')
+            lines.append('|          mode expects ONE RANK PER GPU. Measured: up to ~3x SLOWER than one')
             lines.append('|          rank per GPU (the ranks time-slice the device); hangs and wrong')
             lines.append('|          results have also been reported in this configuration.')
             lines.append(f'|          Re-run with -np {num_devices}. NVIDIA MPS removes the slowdown')
@@ -6226,7 +6226,7 @@ A sediment fraction is a tracer -- so it is transported by the machinery of
         if ignored:
             import warnings
             warnings.warn(
-                "multiprocessor_mode=2 ('unified') applies forcing in C and only "
+                "unified compute mode applies forcing in C and only "
                 "handles Manning friction; these Python forcing terms are NOT "
                 f"applied and are silently skipped: {ignored}. Use the equivalent "
                 "operators instead — Rate_operator.rainfall()/inflow(), "
@@ -6260,9 +6260,9 @@ A sediment fraction is a tracer -- so it is transported by the machinery of
         import warnings
         warnings.warn(
             "protect_against_isolated_degenerate_timesteps is True, but "
-            "multiprocessor_mode=2 ('unified') does not implement it: no "
+            "unified compute mode does not implement it: no "
             "isolated-degenerate-triangle damping will be applied. Use "
-            "domain.set_multiprocessor_mode(1) ('legacy') if you need this "
+            "domain.set_compute_mode('legacy') if you need this "
             "protection.",
             stacklevel=2)
 
@@ -8907,10 +8907,10 @@ A sediment fraction is a tracer -- so it is transported by the machinery of
                        if self.fractional_step_operators[i] not in culvert_ops]
         import warnings
         warnings.warn(
-            'mode 2: Boyd culvert operators are not registered contiguously — '
+            'unified compute mode: Boyd culvert operators are not registered contiguously — '
             f'{sorted(set(interleaved))} sit between them. The GPU applies all culverts '
             'in one batch at the position of the first, so those operators will run AFTER '
-            'the culverts here but BEFORE some of them in mode 1 (legacy), and the two '
+            'the culverts here but BEFORE some of them in legacy mode, and the two '
             'compute modes will not agree. Register the culverts together to avoid this. '
             '(issue #192)',
             UserWarning, stacklevel=3)
@@ -9602,7 +9602,7 @@ A sediment fraction is a tracer -- so it is transported by the machinery of
                 msg = (f"compute mode 'unified' selected under MPI ({numprocs} ranks) but "
                        "this ANUGA build's sw_domain_gpu_ext was compiled without MPI; the "
                        "C-level ghost exchange would be a silent no-op and give wrong "
-                       "parallel results. Falling back to 'legacy' (mode 1, Python MPI "
+                       "parallel results. Falling back to 'legacy' (Python MPI "
                        "exchange). Rebuild with MPI to run 'unified' in parallel.")
                 if self.compute_mode_strict:
                     raise RuntimeError(msg + " (strict mode: refusing to fall back)")
@@ -9742,7 +9742,7 @@ A sediment fraction is a tracer -- so it is transported by the machinery of
         """
         if self.gpu_interface is None:
             raise AttributeError(
-                "GPU interface not initialized. Call domain.set_multiprocessor_mode(2) first."
+                "GPU interface not initialized. Call domain.set_compute_mode('unified') first."
             )
         return self.gpu_interface
 
@@ -9755,15 +9755,15 @@ A sediment fraction is a tracer -- so it is transported by the machinery of
             # which is not None but has no actual boundary objects - this causes silent failures
             if self.boundary_map is None:
                 raise RuntimeError(
-                    "GPU mode requires boundaries to be set before calling set_multiprocessor_mode(2).\n"
-                    "Please call domain.set_boundary({...}) BEFORE domain.set_multiprocessor_mode(2)."
+                    "Unified mode requires boundaries to be set before its interface is built.\n"
+                    "Please call domain.set_boundary({...}) BEFORE the first evolve()."
                 )
 
             has_real_boundary = any(b is not None for b in self.boundary_map.values())
             if not has_real_boundary:
                 raise RuntimeError(
-                    "GPU mode requires boundaries to be set before calling set_multiprocessor_mode(2).\n"
-                    "Please call domain.set_boundary({...}) BEFORE domain.set_multiprocessor_mode(2).\n"
+                    "Unified mode requires boundaries to be set before its interface is built.\n"
+                    "Please call domain.set_boundary({...}) BEFORE the first evolve().\n"
                     f"Current boundary_map has no boundary objects: {list(self.boundary_map.keys())}"
                 )
 
@@ -9845,13 +9845,13 @@ A sediment fraction is a tracer -- so it is transported by the machinery of
             # No unified interface available at all
             if self.compute_mode_strict:
                 raise RuntimeError(
-                    "compute mode 'unified' was requested but no unified (mode-2) "
+                    "compute mode 'unified' was requested but no unified "
                     "interface could be set up in this build, so the domain would "
                     "fall back to 'legacy' (strict mode: refusing to fall back).")
             from anuga import myid
             if myid == 0:
                 print('+==============================================================================+')
-                print('| WARNING: GPU not available, falling back to multiprocessor_mode 1 (OpenMP)  |')
+                print('| WARNING: unified mode not available, falling back to legacy mode (OpenMP)    |')
                 print('+==============================================================================+')
             self.set_multiprocessor_mode(1)
 
