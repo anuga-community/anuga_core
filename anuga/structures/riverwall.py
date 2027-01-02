@@ -335,10 +335,10 @@ class RiverWall:
             return
         import warnings
         warnings.warn(
-            'create_riverwalls() was called after the mode-2 (GPU) device '
+            'create_riverwalls() was called after the unified mode device '
             'interface was built; the riverwalls just created are NOT on the '
             'device and will be ignored by the GPU flux computation. Create '
-            'riverwalls before calling set_multiprocessor_mode(2) or evolve().',
+            'riverwalls before calling set_compute_mode("unified") or evolve().',
             stacklevel=3)
 
     def _validate_riverwall_inputs(self, riverwalls, riverwallPar,

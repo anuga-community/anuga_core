@@ -127,7 +127,7 @@ class GPU_OMP_interface:
         if not self.boundaries_initialized:
             raise RuntimeError(
                 "GPU boundaries not initialized. This should not happen - "
-                "boundaries must be set before calling set_multiprocessor_mode(2)."
+                "boundaries must be set before calling set_compute_mode('unified')."
             )
 
     def sync_to_device(self):

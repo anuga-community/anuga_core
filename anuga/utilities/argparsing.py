@@ -114,10 +114,10 @@ def create_standard_parser():
     # unset to follow the build (offload on a GPU build), or force on/off.
     parser.add_argument('-go', '--gpu_offload', dest='gpu_offload',
                        action='store_const', const=True, default=None,
-                       help='enable GPU offload for mode-2 (unified) domains (process-wide)')
+                       help='enable GPU offload for unified mode domains (process-wide)')
     parser.add_argument('-ngo', '--no-gpu_offload', '--no_gpu_offload', dest='gpu_offload',
                        action='store_const', const=False,
-                       help='force CPU multicore for mode-2 (unified) domains '
+                       help='force CPU multicore for unified mode domains '
                             '(process-wide); shortcut for the -go off case. '
                             'Default: follow the build (offload on a GPU build)')
 

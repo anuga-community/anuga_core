@@ -169,7 +169,7 @@ class GPUCulvertManager:
         """
         gpu_interface = self.domain.gpu_interface
         if gpu_interface is None:
-            raise RuntimeError("Domain has no GPU interface - set_multiprocessor_mode(2) first")
+            raise RuntimeError("Domain has no GPU interface - call set_compute_mode('unified') first")
 
         # Import the Cython extension
         from anuga.shallow_water import sw_domain_gpu_ext as ext
